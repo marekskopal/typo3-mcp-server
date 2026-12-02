@@ -265,9 +265,17 @@ readonly class DataHandlerService
     }
 
     /**
+     * Writes the references the way the backend form does: the parent field lists the existing references
+     * followed by the new ones, and DataHandler sets `sorting_foreign` and the parent's reference count from
+     * that list. The NEW ids must not contain an underscore: `DataHandler::processRemapStack()` reads one as
+     * `<table>_<id>`, the new references then drop out of the list, the count stays 0 and every call starts
+     * the sorting at 1 again.
+     *
      * @param list<int> $fileUids sys_file UIDs to attach
      * @param array<int, array<string, mixed>> $referenceFields extra sys_file_reference values (alternative, title, …)
      *     per entry of $fileUids, by index; the relation columns are always set here and cannot be overridden
+     * @param int $pid page the references are stored on: the parent's pid, or the page itself when the parent is a page
+     * @param list<int> $existingReferenceUids the field's current references in their order; they stay in front
      * @return list<int> UIDs of the created sys_file_reference records
      */
     public function createFileReferences(
@@ -276,12 +284,14 @@ readonly class DataHandlerService
         string $fieldName,
         array $fileUids,
         array $referenceFields = [],
+        int $pid = 0,
+        array $existingReferenceUids = [],
     ): array {
         $newIds = [];
         $datamap = [];
 
         foreach ($fileUids as $index => $fileUid) {
-            $newId = 'NEW_ref_' . bin2hex(random_bytes(4));
+            $newId = 'NEW' . bin2hex(random_bytes(8));
             $newIds[] = $newId;
 
             $datamap['sys_file_reference'][$newId] = array_merge($referenceFields[$index] ?? [], [
@@ -289,13 +299,12 @@ readonly class DataHandlerService
                 'uid_foreign' => $recordUid,
                 'tablenames' => $table,
                 'fieldname' => $fieldName,
-                'sorting_foreign' => $index + 1,
-                'pid' => 0,
+                'pid' => $pid,
             ]);
         }
 
         $datamap[$table][$recordUid] = [
-            $fieldName => implode(',', $newIds),
+            $fieldName => implode(',', [...$existingReferenceUids, ...$newIds]),
         ];
 
         $dataHandler = GeneralUtility::makeInstance(DataHandler::class);

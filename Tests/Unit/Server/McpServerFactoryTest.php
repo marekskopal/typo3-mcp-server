@@ -211,7 +211,7 @@ final class McpServerFactoryTest extends TestCase
             new DirectoryDeleteTool($fileService),
             new DirectoryMoveTool($fileService),
             new DirectoryRenameTool($fileService),
-            new FileReferenceAddTool($dataHandlerService, $tcaSchemaService),
+            new FileReferenceAddTool($dataHandlerService, $tcaSchemaService, $recordService),
             new FileReferenceListTool($recordService, $tcaSchemaService),
             new FileReferenceRemoveTool($dataHandlerService),
             new FileUploadFromUrlTool($fileService),

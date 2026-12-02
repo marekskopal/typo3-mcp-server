@@ -466,25 +466,31 @@ class IntegrationTestRunner {
             return;
         }
 
-        // Upload a file for referencing
-        const base64 = Buffer.from('File for reference test').toString('base64');
+        // Upload the files for referencing: an image for tt_content.image, and a text file it must refuse.
+        // A 1x1 PNG, because the upload's consistency check compares the content with the extension.
+        const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
         await this.callToolSafe('directory_create', { directoryName: 'mcp-ref-test' });
+        await this.callToolSafe('file_upload', { fileName: 'ref-file.png', base64Content: png, directoryPath: '/mcp-ref-test' });
         await this.callToolSafe('file_upload', {
             fileName: 'ref-file.txt',
-            base64Content: base64,
+            base64Content: Buffer.from('File for reference test').toString('base64'),
             directoryPath: '/mcp-ref-test',
         });
 
-        // Find the sys_file UID
-        let fileUid = null;
-        try {
-            const search = await this.callTool('record_search', {
-                tableName: 'sys_file',
-                search: JSON.stringify({ name: { eq: 'ref-file.txt' } }),
-                limit: 1,
-            });
-            fileUid = search?.records?.[0]?.uid;
-        } catch { /* sys_file might not be searchable */ }
+        const findFileUid = async (name) => {
+            try {
+                const search = await this.callTool('record_search', {
+                    tableName: 'sys_file',
+                    search: JSON.stringify({ name: { eq: name } }),
+                    limit: 1,
+                });
+                return search?.records?.[0]?.uid ?? null;
+            } catch {
+                return null; // sys_file might not be searchable
+            }
+        };
+        const fileUid = await findFileUid('ref-file.png');
+        const textFileUid = await findFileUid('ref-file.txt');
 
         if (!fileUid) {
             for (const t of ['file_reference_add', 'file_reference_list', 'file_reference_remove']) {
@@ -499,6 +505,17 @@ class IntegrationTestRunner {
                 fileUids: '',
                 fieldName: 'image',
                 metadata: JSON.stringify([{ uid: fileUid, alternative: 'MCP alt text', title: 'MCP title' }]),
+            });
+
+            // #51: a second, separate call. Its reference has to come after the first one, and both have to be
+            // stored on the content element's page — they used to land on pid 0 with sorting_foreign 1 each,
+            // because the NEW ids ("NEW_ref_…") fell out of DataHandler's remap stack and with them the
+            // sorting and the parent's count, which core writes in the same step.
+            const second = await this.testTool('file_reference_add', {
+                table: 'tt_content',
+                uid: contentUid,
+                fileUids: String(fileUid),
+                fieldName: 'image',
             });
 
             const listed = await this.testTool('file_reference_list', {
@@ -520,9 +537,52 @@ class IntegrationTestRunner {
                 fail(tool, why);
             }
 
-            const refUid = added?.referenceUids?.[0];
-            if (refUid) {
-                await this.testTool('file_reference_remove', { referenceUids: String(refUid) });
+            const refUids = [added?.referenceUids?.[0], second?.referenceUids?.[0]].filter(Boolean).map(Number);
+            const sorting = refUids.map((refUid) => {
+                const ref = (listed?.references ?? []).find((r) => Number(r.uid) === refUid);
+                return ref ? Number(ref.sorting_foreign) : null;
+            });
+            this.check(
+                'file_reference_add (sorting across calls)',
+                refUids.length === 2 && sorting[0] === 1 && sorting[1] === 2,
+                `expected sorting_foreign 1, 2 for references ${refUids.join(', ')}, got ${sorting.join(', ')}`,
+            );
+
+            const parent = await this.callToolSafe('content_get', { uid: contentUid });
+            const stored = await this.callToolSafe('record_search', {
+                tableName: 'sys_file_reference',
+                search: JSON.stringify({ uid: refUids }),
+            });
+            const pids = (stored?.records ?? []).map((r) => Number(r.pid));
+            this.check(
+                'file_reference_add (stored on the parent\'s page)',
+                parent?.pid !== undefined && pids.length === 2 && pids.every((pid) => pid === Number(parent.pid)),
+                `expected pid ${parent?.pid} for references ${refUids.join(', ')}, got ${pids.join(', ')}`,
+            );
+
+            // #51: DataHandler discards a reference whose file type the field does not allow, without an error
+            // of its own. Before the fix the reference escaped that check; now the tool has to say so.
+            if (textFileUid) {
+                let refusal = null;
+                try {
+                    await this.callTool('file_reference_add', {
+                        table: 'tt_content',
+                        uid: contentUid,
+                        fileUids: String(textFileUid),
+                        fieldName: 'image',
+                    });
+                } catch (e) {
+                    refusal = e.message;
+                }
+                this.check(
+                    'file_reference_add (file type the field refuses)',
+                    refusal?.includes('does not accept the file type') ?? false,
+                    refusal ?? 'a .txt file was reported as attached to tt_content.image',
+                );
+            }
+
+            if (refUids.length > 0) {
+                await this.testTool('file_reference_remove', { referenceUids: refUids.join(',') });
             } else {
                 skip('file_reference_remove', 'no reference UID returned');
                 this.skipped.push({ tool: 'file_reference_remove', reason: 'no ref UID' });
@@ -530,6 +590,7 @@ class IntegrationTestRunner {
         }
 
         // Clean up
+        await this.callToolSafe('file_delete', { fileIdentifier: '/mcp-ref-test/ref-file.png' });
         await this.callToolSafe('file_delete', { fileIdentifier: '/mcp-ref-test/ref-file.txt' });
         await this.callToolSafe('directory_delete', { directoryIdentifier: '/mcp-ref-test' });
     }

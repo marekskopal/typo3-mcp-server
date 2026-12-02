@@ -145,6 +145,29 @@ final class DataHandlerServiceTest extends TestCase
         $this->createService()->createFileReferences('tt_content', 100, 'image', [2, 3], [0 => ['alternative' => 'Hall', 'uid_foreign' => 9]]);
     }
 
+    public function testCreateFileReferencesAppendsToTheExistingReferencesOnTheGivenPage(): void
+    {
+        // DataHandler::processRemapStack() reads an underscore in a NEW id as "<table>_<id>". With ids like
+        // "NEW_ref_…" the new references fell out of the parent's list: count 0, sorting_foreign never set.
+        $dataHandler = $this->createMock(DataHandler::class);
+        $dataHandler->expects(self::once())->method('start')->with(self::callback(
+            static function (array $datamap): bool {
+                $references = $datamap['sys_file_reference'] ?? [];
+                $newIds = array_keys($references);
+                $reference = $references[$newIds[0]] ?? [];
+
+                return count($newIds) === 1
+                    && preg_match('/^NEW[0-9a-f]+$/', (string) $newIds[0]) === 1
+                    && $reference['pid'] === 7
+                    && !isset($reference['sorting_foreign'])
+                    && $datamap['tt_content'][100]['image'] === '301,302,' . $newIds[0];
+            },
+        ), []);
+        GeneralUtility::addInstance(DataHandler::class, $dataHandler);
+
+        $this->createService()->createFileReferences('tt_content', 100, 'image', [2], [], 7, [301, 302]);
+    }
+
     public function testLocalizeRecordAppliesTranslatedFieldsInTheSameRun(): void
     {
         // #37: the translated title has to reach the NEW page core's localize creates, or its slug is
