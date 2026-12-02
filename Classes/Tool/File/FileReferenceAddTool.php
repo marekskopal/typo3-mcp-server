@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MarekSkopal\MsMcpServer\Tool\File;
 
 use MarekSkopal\MsMcpServer\Service\DataHandlerService;
+use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Tool\Helper\FieldRejection;
 use MarekSkopal\MsMcpServer\Tool\Result\FileReferenceAddedResult;
@@ -19,8 +20,11 @@ readonly class FileReferenceAddTool
     /** The relation columns the tool sets itself; a `metadata` value for them is dropped, not applied. */
     private const array RELATION_FIELDS = ['uid_local', 'uid_foreign', 'tablenames', 'fieldname', 'sorting_foreign', 'table_local'];
 
-    public function __construct(private DataHandlerService $dataHandlerService, private TcaSchemaService $tcaSchemaService,)
-    {
+    public function __construct(
+        private DataHandlerService $dataHandlerService,
+        private TcaSchemaService $tcaSchemaService,
+        private RecordService $recordService,
+    ) {
     }
 
     #[McpTool(
@@ -65,7 +69,32 @@ readonly class FileReferenceAddTool
 
         [$referenceFields, $applied, $ignoredFields] = $this->filterFields($parsedUids, $shared, $perFile ?? []);
 
-        $referenceUids = $this->dataHandlerService->createFileReferences($table, $uid, $fieldName, $parsedUids, $referenceFields);
+        $parent = $this->recordService->findByUid($table, $uid, ['uid', 'pid']);
+        if ($parent === null) {
+            throw new ToolCallException('Record ' . $table . ':' . $uid . ' not found.');
+        }
+
+        // A reference lives on the page of its parent record; for a page that is the page itself.
+        $parentPid = $parent['pid'] ?? null;
+        $pid = $table === 'pages' ? $uid : (is_numeric($parentPid) ? (int) $parentPid : 0);
+
+        $existingReferenceUids = [];
+        foreach ($this->recordService->findFileReferences($table, $uid, $fieldName) as $reference) {
+            $referenceUid = $reference['uid'] ?? null;
+            if (is_numeric($referenceUid) && (int) $referenceUid > 0) {
+                $existingReferenceUids[] = (int) $referenceUid;
+            }
+        }
+
+        $referenceUids = $this->dataHandlerService->createFileReferences(
+            $table,
+            $uid,
+            $fieldName,
+            $parsedUids,
+            $referenceFields,
+            $pid,
+            $existingReferenceUids,
+        );
 
         return new FileReferenceAddedResult(
             $table,

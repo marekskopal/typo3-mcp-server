@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MarekSkopal\MsMcpServer\Tests\Unit\Tool\File;
 
 use MarekSkopal\MsMcpServer\Service\DataHandlerService;
+use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Tests\Unit\Support\JsonResult;
 use MarekSkopal\MsMcpServer\Tool\File\FileReferenceAddTool;
@@ -45,7 +46,7 @@ final class FileReferenceAddToolTest extends TestCase
             ])
             ->willReturn([201, 202]);
 
-        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService());
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService());
         $result = $tool->execute('tx_test', 100, 'image', '42,43', '{"alternative": "Team photo", "uid_foreign": 5, "nope": 1}');
 
         self::assertSame(
@@ -75,7 +76,7 @@ final class FileReferenceAddToolTest extends TestCase
             ])
             ->willReturn([201, 202]);
 
-        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService());
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService());
         $result = $tool->execute(
             'tx_test',
             100,
@@ -97,7 +98,7 @@ final class FileReferenceAddToolTest extends TestCase
             ->with('tx_test', 100, 'image', [42, 43], [1 => ['title' => 'Second']])
             ->willReturn([201, 202]);
 
-        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService());
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService());
         $tool->execute('tx_test', 100, 'image', '42,43', '[{"uid": 43, "title": "Second"}]');
     }
 
@@ -108,7 +109,7 @@ final class FileReferenceAddToolTest extends TestCase
         $dataHandlerService = $this->createMock(DataHandlerService::class);
         $dataHandlerService->expects(self::never())->method('createFileReferences');
 
-        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService());
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService());
 
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('not in fileUids: 7');
@@ -123,7 +124,7 @@ final class FileReferenceAddToolTest extends TestCase
         $dataHandlerService = $this->createMock(DataHandlerService::class);
         $dataHandlerService->expects(self::never())->method('createFileReferences');
 
-        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService());
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService());
 
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('No valid fields provided for table "sys_file_reference"');
@@ -138,7 +139,7 @@ final class FileReferenceAddToolTest extends TestCase
         $dataHandlerService = $this->createMock(DataHandlerService::class);
         $dataHandlerService->expects(self::never())->method('createFileReferences');
 
-        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService());
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService());
 
         foreach (['{"alternative": ', '"x"', '[{"alternative": "x"}]', '[1]'] as $metadata) {
             try {
@@ -173,7 +174,7 @@ final class FileReferenceAddToolTest extends TestCase
             ->with('tx_test', 100, 'image', [42, 43])
             ->willReturn([201, 202]);
 
-        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService());
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService());
         $result = $tool->execute('tx_test', 100, 'image', '42,43');
 
         self::assertInstanceOf(FileReferenceAddedResult::class, $result);
@@ -189,7 +190,7 @@ final class FileReferenceAddToolTest extends TestCase
         $dataHandlerService = $this->createMock(DataHandlerService::class);
         $dataHandlerService->expects(self::never())->method('createFileReferences');
 
-        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService());
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService());
 
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('not a file field');
@@ -202,7 +203,7 @@ final class FileReferenceAddToolTest extends TestCase
         $dataHandlerService = $this->createMock(DataHandlerService::class);
         $dataHandlerService->expects(self::never())->method('createFileReferences');
 
-        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService());
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService());
 
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('No valid file UIDs provided');
@@ -218,7 +219,7 @@ final class FileReferenceAddToolTest extends TestCase
             ->with('tx_test', 1, 'image', [10, 20, 30])
             ->willReturn([101, 102, 103]);
 
-        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService());
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService());
         $tool->execute('tx_test', 1, 'image', '10, 20, 30');
     }
 
@@ -228,11 +229,71 @@ final class FileReferenceAddToolTest extends TestCase
         $dataHandlerService->method('createFileReferences')
             ->willThrowException(new \RuntimeException('DataHandler error'));
 
-        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService());
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService());
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('DataHandler error');
 
         $tool->execute('tx_test', 100, 'image', '42');
+    }
+
+    public function testExecuteStoresTheReferencesOnTheParentsPageAfterTheExistingOnes(): void
+    {
+        // The references used to land on pid 0 and replace the field's list, so the parent's count stayed
+        // wrong and every call started the sorting at 1 again.
+        $dataHandlerService = $this->createMock(DataHandlerService::class);
+        $dataHandlerService->expects(self::once())
+            ->method('createFileReferences')
+            ->with('tx_test', 100, 'image', [42], [], 7, [301, 302])
+            ->willReturn([303]);
+
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService(7, [301, 302]));
+        $tool->execute('tx_test', 100, 'image', '42');
+    }
+
+    public function testExecuteStoresAPagesReferencesOnThePageItself(): void
+    {
+        $GLOBALS['TCA']['pages'] = ['ctrl' => [], 'columns' => ['media' => ['config' => ['type' => 'file']]]];
+
+        $dataHandlerService = $this->createMock(DataHandlerService::class);
+        $dataHandlerService->expects(self::once())
+            ->method('createFileReferences')
+            ->with('pages', 100, 'media', [42], [], 100, [])
+            ->willReturn([303]);
+
+        try {
+            $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService(1));
+            $tool->execute('pages', 100, 'media', '42');
+        } finally {
+            unset($GLOBALS['TCA']['pages']);
+        }
+    }
+
+    public function testExecuteRejectsAParentThatIsNotFound(): void
+    {
+        $dataHandlerService = $this->createMock(DataHandlerService::class);
+        $dataHandlerService->expects(self::never())->method('createFileReferences');
+
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('findByUid')->willReturn(null);
+
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $recordService);
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('Record tx_test:100 not found.');
+
+        $tool->execute('tx_test', 100, 'image', '42');
+    }
+
+    /** @param list<int> $existingReferenceUids */
+    private function createRecordService(int $pid = 7, array $existingReferenceUids = []): RecordService
+    {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('findByUid')->willReturn(['uid' => 100, 'pid' => $pid]);
+        $recordService->method('findFileReferences')->willReturn(
+            array_map(static fn (int $uid): array => ['uid' => $uid], $existingReferenceUids),
+        );
+
+        return $recordService;
     }
 }

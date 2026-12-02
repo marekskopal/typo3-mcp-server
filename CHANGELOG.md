@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- **`file_reference_add` stores the references like the backend form does.** The references were written with `pid` 0, and the parent field only listed the new ones under ids like `NEW_ref_…`. `DataHandler::processRemapStack()` reads an underscore in such an id as `<table>_<id>`, so the new references dropped out of the list: the parent's reference count stayed 0 and `sorting_foreign` was the tool's own index, starting at 1 again on every call. The references now go to the parent's page (the page itself for `pages`), the NEW ids have no underscore, and the field lists the existing references followed by the new ones, so DataHandler sets the sorting and the count. A parent record that does not exist is refused.
+
 ## [1.5.0] - 2026-11-03
 
 ### Added
