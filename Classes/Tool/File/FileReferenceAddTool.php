@@ -8,6 +8,7 @@ use MarekSkopal\MsMcpServer\Service\DataHandlerService;
 use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Tool\Helper\FieldRejection;
+use MarekSkopal\MsMcpServer\Tool\Helper\RowField;
 use MarekSkopal\MsMcpServer\Tool\Result\FileReferenceAddedResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
@@ -69,22 +70,7 @@ readonly class FileReferenceAddTool
 
         [$referenceFields, $applied, $ignoredFields] = $this->filterFields($parsedUids, $shared, $perFile ?? []);
 
-        $parent = $this->recordService->findByUid($table, $uid, ['uid', 'pid']);
-        if ($parent === null) {
-            throw new ToolCallException('Record ' . $table . ':' . $uid . ' not found.');
-        }
-
-        // A reference lives on the page of its parent record; for a page that is the page itself.
-        $parentPid = $parent['pid'] ?? null;
-        $pid = $table === 'pages' ? $uid : (is_numeric($parentPid) ? (int) $parentPid : 0);
-
-        $existingReferenceUids = [];
-        foreach ($this->recordService->findFileReferences($table, $uid, $fieldName) as $reference) {
-            $referenceUid = $reference['uid'] ?? null;
-            if (is_numeric($referenceUid) && (int) $referenceUid > 0) {
-                $existingReferenceUids[] = (int) $referenceUid;
-            }
-        }
+        $pid = $this->resolveReferencePid($table, $uid);
 
         $referenceUids = $this->dataHandlerService->createFileReferences(
             $table,
@@ -93,8 +79,10 @@ readonly class FileReferenceAddTool
             $parsedUids,
             $referenceFields,
             $pid,
-            $existingReferenceUids,
+            $this->findReferenceUids($table, $uid, $fieldName),
         );
+
+        $this->assertReferencesKept($table, $uid, $fieldName, $parsedUids, $referenceUids);
 
         return new FileReferenceAddedResult(
             $table,
@@ -104,6 +92,79 @@ readonly class FileReferenceAddTool
             $referenceUids,
             $applied,
             $ignoredFields,
+        );
+    }
+
+    /**
+     * The page a reference is stored on, as core's `TcaInline::addInlineFirstPid()` picks it for the backend
+     * form: the parent's pid, or the page itself when the parent is a page — and for a translated page its
+     * default-language page, since records never live on a page translation's uid.
+     */
+    private function resolveReferencePid(string $table, int $uid): int
+    {
+        $pointerField = $table === 'pages' ? $this->tcaSchemaService->getTranslationConfig('pages')['transOrigPointerField'] : null;
+
+        $parent = $this->recordService->findByUid($table, $uid, $pointerField === null ? ['uid', 'pid'] : ['uid', 'pid', $pointerField]);
+        if ($parent === null) {
+            throw new ToolCallException('Record ' . $table . ':' . $uid . ' not found.');
+        }
+
+        if ($table !== 'pages') {
+            return RowField::asInt($parent, 'pid');
+        }
+
+        $defaultLanguagePage = $pointerField === null ? 0 : RowField::asInt($parent, $pointerField);
+
+        return $defaultLanguagePage > 0 ? $defaultLanguagePage : $uid;
+    }
+
+    /**
+     * The field's current references in their order.
+     *
+     * @return list<int>
+     */
+    private function findReferenceUids(string $table, int $uid, string $fieldName): array
+    {
+        return array_values(array_filter(
+            array_map(
+                static fn (array $reference): int => RowField::asInt($reference, 'uid'),
+                $this->recordService->findFileReferences($table, $uid, $fieldName),
+            ),
+            static fn (int $referenceUid): bool => $referenceUid > 0,
+        ));
+    }
+
+    /**
+     * DataHandler creates every reference and then deletes the ones whose file extension the field does not
+     * allow (`allowed`/`disallowed`, after the record type's `columnsOverrides`), without an entry in its error
+     * log. Reporting those as created would tell the client a file is attached that is not, so the refusal is
+     * read back from the field and relayed. DataHandler stays the authority on what the field accepts.
+     *
+     * @param list<int> $fileUids
+     * @param list<int> $referenceUids
+     */
+    private function assertReferencesKept(string $table, int $uid, string $fieldName, array $fileUids, array $referenceUids): void
+    {
+        $kept = $this->findReferenceUids($table, $uid, $fieldName);
+
+        $refusedFiles = [];
+        $attached = [];
+        foreach ($referenceUids as $index => $referenceUid) {
+            if (in_array($referenceUid, $kept, true)) {
+                $attached[] = $referenceUid;
+            } else {
+                $refusedFiles[] = $fileUids[$index] ?? $referenceUid;
+            }
+        }
+
+        if ($refusedFiles === []) {
+            return;
+        }
+
+        throw new ToolCallException(
+            'Field ' . $table . '.' . $fieldName . ' does not accept the file type of sys_file ' . implode(', ', $refusedFiles)
+                . ': TYPO3 discarded ' . (count($refusedFiles) === 1 ? 'that reference' : 'those references') . '.'
+                . ($attached === [] ? '' : ' The other files were attached as sys_file_reference ' . implode(', ', $attached) . '.'),
         );
     }
 

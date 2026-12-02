@@ -269,6 +269,53 @@ final class FileReferenceAddToolTest extends TestCase
         }
     }
 
+    public function testExecuteStoresATranslatedPagesReferencesOnItsDefaultLanguagePage(): void
+    {
+        // As core's TcaInline::addInlineFirstPid(): records never live on a page translation's uid.
+        $GLOBALS['TCA']['pages'] = [
+            'ctrl' => ['languageField' => 'sys_language_uid', 'transOrigPointerField' => 'l10n_parent'],
+            'columns' => ['media' => ['config' => ['type' => 'file']]],
+        ];
+
+        $dataHandlerService = $this->createMock(DataHandlerService::class);
+        $dataHandlerService->expects(self::once())
+            ->method('createFileReferences')
+            ->with('pages', 101, 'media', [42], [], 100, [])
+            ->willReturn([303]);
+
+        $recordService = $this->createMock(RecordService::class);
+        $recordService->expects(self::once())
+            ->method('findByUid')
+            ->with('pages', 101, ['uid', 'pid', 'l10n_parent'])
+            ->willReturn(['uid' => 101, 'pid' => 1, 'l10n_parent' => 100]);
+        $recordService->method('findFileReferences')->willReturn([], [['uid' => 303]]);
+
+        try {
+            $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $recordService);
+            $tool->execute('pages', 101, 'media', '42');
+        } finally {
+            unset($GLOBALS['TCA']['pages']);
+        }
+    }
+
+    public function testExecuteReportsTheFilesDataHandlerDiscardedForTheirFileType(): void
+    {
+        // DataHandler creates every reference and deletes the ones the field's `allowed` list rules out, without
+        // an error log entry. Returning them as created would claim an attachment that does not exist.
+        $dataHandlerService = $this->createStub(DataHandlerService::class);
+        $dataHandlerService->method('createFileReferences')->willReturn([201, 202]);
+
+        $tool = new FileReferenceAddTool($dataHandlerService, new TcaSchemaService(), $this->createRecordService(7, [], [201]));
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage(
+            'Field tx_test.image does not accept the file type of sys_file 43: TYPO3 discarded that reference.'
+                . ' The other files were attached as sys_file_reference 201.',
+        );
+
+        $tool->execute('tx_test', 100, 'image', '42,43');
+    }
+
     public function testExecuteRejectsAParentThatIsNotFound(): void
     {
         $dataHandlerService = $this->createMock(DataHandlerService::class);
@@ -285,13 +332,25 @@ final class FileReferenceAddToolTest extends TestCase
         $tool->execute('tx_test', 100, 'image', '42');
     }
 
-    /** @param list<int> $existingReferenceUids */
-    private function createRecordService(int $pid = 7, array $existingReferenceUids = []): RecordService
-    {
+    /**
+     * The field holds $existingReferenceUids before the write and those plus $keptReferenceUids after it —
+     * the references the tool reads back to see which ones DataHandler kept.
+     *
+     * @param list<int> $existingReferenceUids
+     * @param list<int> $keptReferenceUids
+     */
+    private function createRecordService(
+        int $pid = 7,
+        array $existingReferenceUids = [],
+        array $keptReferenceUids = [101, 102, 103, 201, 202, 303],
+    ): RecordService {
+        $rows = static fn (array $uids): array => array_map(static fn (int $uid): array => ['uid' => $uid], $uids);
+
         $recordService = $this->createStub(RecordService::class);
         $recordService->method('findByUid')->willReturn(['uid' => 100, 'pid' => $pid]);
         $recordService->method('findFileReferences')->willReturn(
-            array_map(static fn (int $uid): array => ['uid' => $uid], $existingReferenceUids),
+            $rows($existingReferenceUids),
+            $rows([...$existingReferenceUids, ...$keptReferenceUids]),
         );
 
         return $recordService;
