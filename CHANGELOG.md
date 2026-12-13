@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [1.5.2] - 2026-12-13
+
+### Added
+- TYPO3 v14 extension metadata in `composer.json`: the description now starts with the extension title (`MCP Server - …`), which TYPO3 v14 shows as the extension title, and `extra.typo3/cms` declares `version` and `Package.providesPackages`, which take over from `ext_emconf.php` (deprecated in TYPO3 v14.2). `providesPackages` lists `mcp/sdk`, a plain Composer library, so classic-mode installations do not treat it as a missing extension (#53).
+
+### Changed
+- Development dependencies updated (PHPStan ^2.4, phpstan/extension-installer ^1.4, slevomat/coding-standard ^8.32).
+
+### Security
+- Minimum TYPO3 version raised from 13.4.36 / 14.3.9 to 13.4.40 / 14.3.12. Older releases are affected by published TYPO3 security advisories (latest batch 2026-11-17, e.g. CVE-2026-125161) (#54).
+
 ## [1.5.1] - 2026-12-02
 
 ### Fixed
