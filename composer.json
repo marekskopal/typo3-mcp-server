@@ -1,7 +1,7 @@
 {
     "name": "marekskopal/typo3-mcp-server",
     "type": "typo3-cms-extension",
-    "description": "MCP server for TYPO3 CMS administration",
+    "description": "MCP Server - MCP server for TYPO3 CMS administration",
     "keywords": [
         "TYPO3",
         "typo3-extension",
@@ -58,7 +58,13 @@
     },
     "extra": {
         "typo3/cms": {
-            "extension-key": "ms_mcp_server"
+            "extension-key": "ms_mcp_server",
+            "version": "1.5.1",
+            "Package": {
+                "providesPackages": {
+                    "mcp/sdk": ""
+                }
+            }
         }
     },
     "config": {
