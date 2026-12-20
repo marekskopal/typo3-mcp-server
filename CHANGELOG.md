@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- `log_list` tool: admins can read the TYPO3 backend log (`sys_log`) — filtered by user, type, error, level, channel, record, time range and text — with each entry's message formatted as the backend Log module shows it. This includes the MCP audit trail.
+
 ## [1.5.2] - 2026-12-13
 
 ### Added
