@@ -102,6 +102,7 @@ vendor/bin/typo3 mcp:server --user=admin
 - `Tool/Helper/JsonObjectParser` — Decodes and **validates** a tool's JSON-object parameter (`fields`, `search`). `JSON_THROW_ON_ERROR` guarantees valid JSON, not a JSON *object*, so use this rather than annotating the decode with `@var` — the annotation only suppresses PHPStan while a scalar still reaches `array_intersect_key()` and raises a `TypeError`.
 - `Tool/Helper/RegistrarToolRunner` — Execution wrapper for registrar (closure) tools, which bypass `ErrorHandlingProxy`. Brings them to parity: every call is audited to `sys_log` and raw exception messages are not relayed. Decode arguments **inside** the wrapped closure, or the failure escapes both guarantees.
 - `Tool/Search/SearchParamResolver` — Shared `search` / `orderBy` / `orderDirection` handling for all four search tools, so they cannot drift apart again. A value opening with `{` or `[` is read as JSON and parse failures are reported; anything else is a plain-text LIKE term on `$fallbackField` — `pages_search`/`content_search` pass `title`/`header`, `record_search`/`record_count` pass the table's `getLabelField()`, and when a table has none the term is rejected with an example of the JSON shape instead of a JSON syntax error.
+- `Tool/Log/LogListTool` — `log_list`, admin-only read of the backend log (`sys_log`), newest first, filtered through a `Service/LogFilter`. `sys_log` has no TCA, so it cannot go through `RecordService`/`record_search`; `Service/LogService` queries it directly and looks up the authors' usernames (deleted accounts included). **Two writers share the table**: `writelog()` (and `AuditLogger`) fill `details`/`log_data` with a `type`, while core's PSR-3 `DatabaseWriter` fills `message`/`data`/`component` with `type` 0 — exposed as type `logger`, interpolated PSR-3-style (`{placeholder}` only, no vsprintf), and covered by `errorsOnly` through its `level`. The data columns hold `json_encode()` output (`\/`, `\u00e4`), so `search` also LIKEs the JSON-encoded term, with backslashes doubled since `escapeLikeWildcards()` leaves them alone. `Service/LogMessageFormatter` decodes `log_data` (JSON, or legacy `serialize()` with `allowed_classes: false`, objects replaced by their type name) and builds the message the Log module shows — the substitution is copied from core's `LogDataTrait` rather than used, because its methods are protected and a trait `use` trips two contradicting Slevomat sniffs. Type names are kept in the tool because core's `SysLog\Type` is `@internal`
 - `Tool/Cache/CacheClearTool` — Flush TYPO3 caches (all, pages, or specific cache groups)
 - `Logging/AuditLogger` — Writes tool/resource invocations to `sys_log` with user, timing, redacted arguments and the affected table/record. Gated by the `auditLogLevel` setting **before** any work happens, since the INSERT sits in the hot path of the tool call.
 - `Logging/AuditLogLevel` — `all` / `mutations` (default) / `errors` / `off`. `mutations` keeps every failure, including failed reads — successful reads are the unbounded part.
@@ -186,8 +187,8 @@ readonly class MyTool
 
 ## Testing
 
-1167 unit tests covering:
-- All static MCP tools + batch tools (Pages/Content/File/Schema/Search/Translation/Cache/Permission/BackendUser/BackendGroup/Batch CRUD)
+1190 unit tests covering:
+- All static MCP tools + batch tools (Pages/Content/File/Schema/Search/Translation/Cache/Permission/BackendUser/BackendGroup/Log/Batch CRUD)
 - Dynamic tool registration and execution (DynamicToolRegistrar), including merged EXTCONF + discovered tables
 - OAuth classes (AuthorizationService incl. revocation, ClientRepository, PkceVerifier, OAuthTokenPair, RateLimitService)
 - OAuthMiddleware (metadata, authorize, register, revoke, token endpoints, rate limiting)
@@ -196,7 +197,7 @@ readonly class MyTool
 - ExtensionTableDiscoveryService (TCA scanning, label/prefix generation, system table filtering)
 - DiscoveredTableRepository (findAll, findEnabled, findByUid, insertIfNew, update, setEnabled)
 - BackendUserBootstrap, McpServerFactory, McpServerMiddleware, DatabaseSessionStore, Typo3SessionLock
-- Services (RecordService, DataHandlerService, FlexFormFieldConverter, InlineRelationResolver, FileService, StoragePermissionService, TcaSchemaService, MmRelationResolver, MmFieldNormalizer, BackendLayoutService, PermissionService, TypoScriptCompilerService, WorkspaceContextService, CacheService, SiteLanguageService, McpPathProvider)
+- Services (RecordService, LogService, LogMessageFormatter, DataHandlerService, FlexFormFieldConverter, InlineRelationResolver, FileService, StoragePermissionService, TcaSchemaService, MmRelationResolver, MmFieldNormalizer, BackendLayoutService, PermissionService, TypoScriptCompilerService, WorkspaceContextService, CacheService, SiteLanguageService, McpPathProvider)
 - Resources (SystemInfo, SiteConfiguration, TcaTables, BackendUser, TcaTableSchema, BackendLayout)
 - Prompts (all six), tool helpers (UidListParser, JsonObjectParser, FieldRejection, ExplicitFields), TableToolFactory + TableToolConfig
 - Result DTOs whose serialization is the client contract (RecordResult, RecordListResult, RecordCountResult, RecordNotFoundResult, TypoScriptCompiledResult, TypoScriptRootlineResult)

@@ -359,6 +359,8 @@ Every tool, resource and prompt invocation can be written to `sys_log` with the 
 
 The default skips successful reads, because they are the unbounded part: an agent session doing a few thousand `pages_list` / `record_search` / `content_get` calls otherwise writes a few thousand rows, each an `INSERT` in the hot path of the tool call, into a table shared with TYPO3 core's own logging that `mcp:cleanup` does not prune. Set `auditLogLevel = all` to keep the previous behaviour.
 
+The trail can be read back over MCP by an administrator with [`log_list`](#backend-log) (`type: "extension"`, `data.tool` holds the tool name).
+
 Classification is **fail-closed**: the read shapes are enumerated and anything unrecognised counts as a write, so a tool added under an unfamiliar name lands in the trail rather than quietly falling out of it.
 
 ### Rate Limiting
@@ -545,6 +547,16 @@ Restricted to admin backend users only. Sensitive `be_users` columns (`password`
 | `backend_user_get` | Get a single backend user by uid with extended fields (groups, mounts, language, TSconfig, etc.). |
 | `backend_group_list` | List `be_groups` with optional title search; paginated. |
 | `backend_group_get` | Get a single backend group by uid with permission and mount details. |
+
+### Backend Log
+
+Restricted to admin backend users only: the log holds every user's actions and IP addresses.
+
+| Tool | Description |
+|------|-------------|
+| `log_list` | List `sys_log` entries (what the backend Log module shows), newest first. Optional filters: `userId`, `type` (`database`, `file`, `cache`, `extension`, `error`, `site`, `setting`, `login`, or `logger` for entries written by TYPO3's PSR-3 `DatabaseWriter`), `errorsOnly` (an error code or a level of `warning` and above), `level` (PSR-3), `channel`, `tableName` + `recordUid`, `since` / `until` (unix timestamps), `search` (substring of the message or its data); paginated, `limit` capped at 500. Each entry has the formatted `message`, the raw `details` format string, the decoded `data` and the author's `username`. |
+
+Only the `sys_log` table is exposed; the file logs under `var/log/` are not.
 
 ### Permissions
 

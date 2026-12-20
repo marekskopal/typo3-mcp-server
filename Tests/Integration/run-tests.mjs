@@ -752,6 +752,70 @@ class IntegrationTestRunner {
         }
     }
 
+    async testLogOperations(pageUid) {
+        section('Backend Log');
+
+        const all = await this.testTool('log_list', { limit: 20 });
+        const allRows = Array.isArray(all?.records) ? all.records : [];
+        this.check(
+            'log_list returns entries newest first',
+            allRows.length > 0 && allRows.every((r, i) => i === 0 || allRows[i - 1].tstamp >= r.tstamp),
+            `expected sys_log rows in descending tstamp order, got ${JSON.stringify(allRows.map(r => r.tstamp))}`,
+        );
+
+        // The MCP audit trail is written under type "extension" (4), with the tool name in data.tool.
+        const audit = await this.testTool('log_list', { type: 'extension', limit: 100 });
+        const auditRows = Array.isArray(audit?.records) ? audit.records : [];
+        this.check(
+            'log_list type filter returns only that type',
+            auditRows.every(r => r.type === 4 && r.typeName === 'extension'),
+            `foreign types in result: ${JSON.stringify([...new Set(auditRows.map(r => r.type))])}`,
+        );
+        this.check(
+            'log_list surfaces the MCP audit trail',
+            auditRows.some(r => typeof r.data?.tool === 'string' && r.username === 'admin'),
+            'no audit entry with data.tool written by admin',
+        );
+
+        if (pageUid) {
+            const pageLog = await this.testTool('log_list', { tableName: 'pages', recordUid: pageUid });
+            const pageRows = Array.isArray(pageLog?.records) ? pageLog.records : [];
+            this.check(
+                'log_list record filter',
+                pageRows.length > 0 && pageRows.every(r => r.tableName === 'pages' && r.recordUid === pageUid),
+                `expected entries for pages:${pageUid} only, got ${JSON.stringify(pageRows.map(r => `${r.tableName}:${r.recordUid}`))}`,
+            );
+        }
+
+        // The new SQL shapes against a real database: errorsOnly is error > 0 OR a warning+ level,
+        // search covers details/message/log_data/data plus the json_encode()d form of the term.
+        const errors = await this.testTool('log_list', { errorsOnly: true, limit: 100 });
+        const errorRows = Array.isArray(errors?.records) ? errors.records : [];
+        this.check(
+            'log_list errorsOnly returns only errors and warnings',
+            errorRows.every(r => r.error > 0 || ['emergency', 'alert', 'critical', 'error', 'warning'].includes(r.level)),
+            `non-error rows: ${JSON.stringify(errorRows.filter(r => r.error === 0).map(r => r.level))}`,
+        );
+
+        // Search for a tool name read back from the trail (class tools log their short class name,
+        // registrar tools their MCP name), so the term is known to be in some row's data.
+        const term = auditRows.find(r => typeof r.data?.tool === 'string')?.data.tool;
+        if (term) {
+            const searched = await this.testTool('log_list', { search: term, type: 'extension', limit: 100 });
+            const searchedRows = Array.isArray(searched?.records) ? searched.records : [];
+            this.check(
+                'log_list search matches the audit data',
+                searchedRows.length > 0 && searchedRows.every(r => JSON.stringify(r).toLowerCase().includes(term.toLowerCase())),
+                `search '${term}' got ${searchedRows.length} rows`,
+            );
+        }
+
+        await this.testTool('log_list', { type: 'logger', search: 'Ü/ä\\%_', limit: 5 });
+
+        const badType = await this.callToolSafe('log_list', { type: 'no-such-type' });
+        this.check('log_list rejects an unknown type', badType === null, `got ${JSON.stringify(badType)}`);
+    }
+
     async testConditionalTools() {
         section('Conditional Tools');
 
@@ -1420,6 +1484,10 @@ class IntegrationTestRunner {
             this.skipped.push({ tool: 'redirect_list', reason: 'extension not installed' });
         }
 
+        section('Editor: admin-only tools');
+        const editorLog = await this.callToolSafe('log_list', {});
+        this.check('log_list refused for a non-admin', editorLog === null, `editor read sys_log: ${JSON.stringify(editorLog)?.slice(0, 200)}`);
+
         section('Editor: page ACL + webmount containment');
 
         // Inside the webmount with group SHOW permission — must be readable.
@@ -1582,6 +1650,7 @@ class IntegrationTestRunner {
         await this.testRecordCreate(pageUid ?? 1);
         await this.testCache();
         await this.testBackendUserAndGroupOperations();
+        await this.testLogOperations(pageUid);
         await this.testConditionalTools();
         await this.testDynamicTools(pageUid);
         await this.testMMRelationFields(pageUid);
