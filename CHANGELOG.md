@@ -4,10 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.6.0] - 2026-12-20
 
 ### Added
-- `log_list` tool: admins can read the TYPO3 backend log (`sys_log`) — filtered by user, type, error, level, channel, record, time range and text — with each entry's message formatted as the backend Log module shows it. This includes the MCP audit trail.
+- `log_list` tool: admins can read the TYPO3 backend log (`sys_log`), newest first, filtered by user, type, error, level, channel, record, time range and text. Each entry has its message formatted as the backend Log module shows it, the decoded data and the author's username. Both kinds of entry are covered: those written by TYPO3's own `writelog()`, which include the MCP audit trail, and those from the PSR-3 `DatabaseWriter` (type `logger`). Searching also finds paths and non-ASCII text inside the JSON-encoded log data (#55).
+
+### Fixed
+- The TYPO3 constraint in `ext_emconf.php` (used by TER and classic-mode installations) and the README now match the 13.4.40 / 14.3.12 floor that `composer.json` has required since 1.5.2.
 
 ## [1.5.2] - 2026-12-13
 

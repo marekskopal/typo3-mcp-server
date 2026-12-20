@@ -7,10 +7,10 @@ $EM_CONF[$_EXTKEY] = [
     'author' => 'Marek Skopal',
     'author_email' => 'skopal.marek@gmail.com',
     'state' => 'stable',
-    'version' => '1.5.2',
+    'version' => '1.6.0',
     'constraints' => [
         'depends' => [
-            'typo3' => '13.4.36-14.4.99',
+            'typo3' => '13.4.40-14.4.99',
         ],
         'conflicts' => [],
         'suggests' => [],
