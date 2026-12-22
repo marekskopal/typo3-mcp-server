@@ -10,6 +10,7 @@ use MarekSkopal\MsMcpServer\Tool\Helper\FieldRejection;
 use MarekSkopal\MsMcpServer\Tool\Helper\JsonObjectParser;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordUpdatedResult;
 use Mcp\Capability\Attribute\McpTool;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class PagesUpdateTool
 {
@@ -20,6 +21,7 @@ readonly class PagesUpdateTool
     #[McpTool(
         name: 'pages_update',
         description: 'Update an existing page. Pass fields as a JSON object string with field names and their new values.',
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false),
     )]
     public function execute(int $uid, string $fields): RecordUpdatedResult
     {

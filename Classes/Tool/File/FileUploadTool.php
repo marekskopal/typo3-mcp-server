@@ -8,6 +8,7 @@ use MarekSkopal\MsMcpServer\Service\FileService;
 use MarekSkopal\MsMcpServer\Tool\Result\FileUploadedResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class FileUploadTool
 {
@@ -19,6 +20,7 @@ readonly class FileUploadTool
         name: 'file_upload',
         description: 'Upload a file to a storage directory. Provide either "content" for plain text or "base64Content" for base64-encoded binary data. Exactly one must be specified.'
             . ' Directory paths must lie inside the user\'s file mounts; call file_storage_list first if the valid roots are not already known.',
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false),
     )]
     public function execute(
         string $fileName,

@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\DataHandlerService;
 use MarekSkopal\MsMcpServer\Tool\Helper\MoveTarget;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordMovedResult;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
+use Mcp\Schema\ToolAnnotations;
 use Psr\Log\LoggerInterface;
 
 /** `<prefix>_move`. @internal */
@@ -32,6 +33,11 @@ final readonly class MoveHandler extends AbstractTableToolHandler
     {
         return 'Move a ' . $this->config->label . ' record to a new position. Provide exactly one of:'
             . ' targetPid (move to the top of that page) or afterUid (place after that sibling record).';
+    }
+
+    public function annotations(): ToolAnnotations
+    {
+        return new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false);
     }
 
     public function __invoke(int $uid, int $targetPid = -1, int $afterUid = 0): RecordMovedResult

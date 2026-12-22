@@ -12,6 +12,7 @@ use MarekSkopal\MsMcpServer\Tool\Helper\UidListParser;
 use MarekSkopal\MsMcpServer\Tool\Result\BatchRecordsUpdatedResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class RecordUpdateBatchTool
 {
@@ -30,6 +31,7 @@ readonly class RecordUpdateBatchTool
             . ' Non-existent UIDs are skipped and reported in skippedUids.'
             . ' Set dryRun to true to preview the change: the response lists exactly what would be'
             . ' affected and nothing is written.',
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false),
     )]
     public function execute(string $tableName, string $uids, string $fields, bool $dryRun = false): BatchRecordsUpdatedResult
     {

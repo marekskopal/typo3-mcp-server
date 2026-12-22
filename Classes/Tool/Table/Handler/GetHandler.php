@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordNotFoundResult;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordResult;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
+use Mcp\Schema\ToolAnnotations;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -38,6 +39,11 @@ final readonly class GetHandler extends AbstractTableToolHandler
         return 'Get a single ' . $this->config->subject() . ' by its uid.'
             . ' A uid that does not exist is reported as {"found": false}, not an error.' . $this->config->mmReadHint()
             . $this->config->inlineReadHint();
+    }
+
+    public function annotations(): ToolAnnotations
+    {
+        return new ToolAnnotations(readOnlyHint: true, openWorldHint: false);
     }
 
     public function __invoke(int $uid): RecordResult|RecordNotFoundResult

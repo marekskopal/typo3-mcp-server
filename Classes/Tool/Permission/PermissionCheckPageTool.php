@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Tool\Result\PagePermissionResult;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordNotFoundResult;
 use Mcp\Capability\Attribute\McpTool;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class PermissionCheckPageTool
 {
@@ -20,6 +21,7 @@ readonly class PermissionCheckPageTool
         name: 'permission_check_page',
         description: 'Check what the current user can do on a specific page: show, edit, delete, create subpages,'
             . ' and edit content. Use this before page or content operations.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(int $pageId): PagePermissionResult|RecordNotFoundResult
     {

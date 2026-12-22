@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordDeletedResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class PagesDeleteTool
 {
@@ -20,6 +21,7 @@ readonly class PagesDeleteTool
         name: 'pages_delete',
         description: 'Delete a page by its uid.'
             . ' Set dryRun to true to check what would happen without deleting anything.',
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false),
     )]
     public function execute(int $uid, bool $dryRun = false): RecordDeletedResult
     {

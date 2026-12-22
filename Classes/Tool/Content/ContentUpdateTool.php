@@ -11,6 +11,7 @@ use MarekSkopal\MsMcpServer\Tool\Helper\FieldRejection;
 use MarekSkopal\MsMcpServer\Tool\Helper\JsonObjectParser;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordUpdatedResult;
 use Mcp\Capability\Attribute\McpTool;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class ContentUpdateTool
 {
@@ -22,6 +23,7 @@ readonly class ContentUpdateTool
         name: 'content_update',
         description: 'Update an existing content element. Pass fields as a JSON object string with field names and their new values.'
             . FlexFormFieldConverter::HINT,
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false),
     )]
     public function execute(int $uid, string $fields): RecordUpdatedResult
     {

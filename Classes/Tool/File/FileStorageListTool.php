@@ -7,6 +7,7 @@ namespace MarekSkopal\MsMcpServer\Tool\File;
 use MarekSkopal\MsMcpServer\Service\FileService;
 use MarekSkopal\MsMcpServer\Tool\Result\StorageListResult;
 use Mcp\Capability\Attribute\McpTool;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class FileStorageListTool
 {
@@ -22,6 +23,7 @@ readonly class FileStorageListTool
             . ' subfolders — build every directoryPath from a mount path (e.g. mount "/user_upload/" means'
             . ' "/user_upload/examples/", not "/examples/"). Paths outside the mounts are rejected, and mounts'
             . ' flagged readOnly reject writes.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(): StorageListResult
     {

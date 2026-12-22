@@ -60,7 +60,7 @@ readonly class TableToolFactory
     }
 
     /**
-     * Registers one handler, taking its name and description from the handler itself so the three
+     * Registers one handler, taking its name, description and annotations from the handler itself so they
      * cannot be changed independently.
      */
     public function register(Builder $builder, AbstractTableToolHandler $handler): void
@@ -69,6 +69,7 @@ readonly class TableToolFactory
             handler: [$handler, '__invoke'],
             name: $handler->toolName(),
             description: $handler->description(),
+            annotations: $handler->annotations(),
         );
     }
 

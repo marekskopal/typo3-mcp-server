@@ -153,8 +153,9 @@ In tests, assert the serialized payload with `Tests/Unit/Support/JsonResult::of(
 1. Create a class in `Classes/Tool/<Category>/` with a `#[McpTool]` attribute on the `execute` method
 2. Inject only the services you need (no `LoggerInterface` — error handling is automatic)
 3. Return a result object from `Classes/Tool/Result/` (reuse one before adding another) and throw `ToolCallException` on refusal — see **Tool Result Convention**. Never `json_encode` a return value.
-4. The tool is auto-discovered via DI tags — no changes to `McpServerFactory` or `Services.yaml` needed
-5. Add a test in `Tests/Unit/Tool/<Category>/`
+4. Set `annotations: new ToolAnnotations(...)` on the attribute (`ToolAnnotationsTest` fails otherwise, since an MCP client reads a missing hint as "destructive, open world"). A read: `readOnlyHint: true, openWorldHint: false`. A write: all four hints; `destructiveHint` is true when existing content is overwritten, moved or removed; `idempotentHint` is false for a record delete, because in a workspace a second one discards the delete placeholder and restores the record. `readOnlyHint` must agree with `MutationClassifier`. Generated tools return theirs from the handler's `annotations()`
+5. The tool is auto-discovered via DI tags — no changes to `McpServerFactory` or `Services.yaml` needed
+6. Add a test in `Tests/Unit/Tool/<Category>/`
 
 Example minimal tool:
 ```php
@@ -162,7 +163,11 @@ readonly class MyTool
 {
     public function __construct(private RecordService $recordService) {}
 
-    #[McpTool(name: 'my_tool', description: 'Does something useful.')]
+    #[McpTool(
+        name: 'my_tool',
+        description: 'Does something useful.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
+    )]
     public function execute(int $uid): RecordResult|RecordNotFoundResult
     {
         $record = $this->recordService->findByUid('pages', $uid, ['uid', 'title']);

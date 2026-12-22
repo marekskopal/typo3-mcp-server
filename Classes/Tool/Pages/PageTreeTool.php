@@ -8,6 +8,7 @@ use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Tool\Result\PageTreeResult;
 use Mcp\Capability\Attribute\McpTool;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class PageTreeTool
 {
@@ -22,6 +23,7 @@ readonly class PageTreeTool
     #[McpTool(
         name: 'pages_tree',
         description: 'Get the page tree hierarchy starting from a given page ID. Returns nested structure with children. Use depth to control how deep to traverse (max 10).',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(int $pid = 0, int $depth = 3): PageTreeResult
     {

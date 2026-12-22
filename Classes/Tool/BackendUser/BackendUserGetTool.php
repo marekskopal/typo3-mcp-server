@@ -11,6 +11,7 @@ use MarekSkopal\MsMcpServer\Tool\Result\BackendUserDetailResult;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordNotFoundResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class BackendUserGetTool
 {
@@ -48,6 +49,7 @@ readonly class BackendUserGetTool
         description: 'Get a single backend user (be_users) by uid. Restricted to admin backend users.'
             . ' Returns an error result for soft-deleted or missing users.'
             . ' Sensitive fields (password, mfa) are never returned.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(int $uid): BackendUserDetailResult|RecordNotFoundResult
     {

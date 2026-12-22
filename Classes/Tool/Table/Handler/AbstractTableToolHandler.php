@@ -7,6 +7,7 @@ namespace MarekSkopal\MsMcpServer\Tool\Table\Handler;
 use MarekSkopal\MsMcpServer\Logging\AuditLogger;
 use MarekSkopal\MsMcpServer\Tool\Helper\RegistrarToolRunner;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
+use Mcp\Schema\ToolAnnotations;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -33,6 +34,9 @@ abstract readonly class AbstractTableToolHandler
     abstract public function toolName(): string;
 
     abstract public function description(): string;
+
+    /** Behaviour hints for the client. Abstract, so a new handler cannot be registered without them. */
+    abstract public function annotations(): ToolAnnotations;
 
     /**
      * @param callable(): T $fn

@@ -10,6 +10,7 @@ use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Tool\Helper\CreatePosition;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordCreatedResult;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
+use Mcp\Schema\ToolAnnotations;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -40,6 +41,11 @@ final readonly class CreateHandler extends AbstractTableToolHandler
         return 'Create a new ' . $this->config->subject() . '. Pass fields as a JSON object string.'
             . ' Available fields: ' . $this->config->writableFieldList() . '.' . $this->config->mmFieldHint()
             . CreatePosition::DESCRIPTION;
+    }
+
+    public function annotations(): ToolAnnotations
+    {
+        return new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false);
     }
 
     public function __invoke(int $pid, string $fields, int $afterUid = 0, string $position = CreatePosition::BOTTOM,): RecordCreatedResult

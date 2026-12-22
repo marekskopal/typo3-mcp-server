@@ -8,6 +8,7 @@ use MarekSkopal\MsMcpServer\Service\FileService;
 use MarekSkopal\MsMcpServer\Tool\Result\FileSearchResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class FileSearchTool
 {
@@ -21,6 +22,7 @@ readonly class FileSearchTool
             . ' Use namePattern for LIKE matching on file names (e.g. "logo" matches "logo.png", "my-logo.svg").'
             . ' Use extension to filter by file extension (e.g. "pdf", "jpg").'
             . ' At least one of namePattern or extension must be provided.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(
         string $namePattern = '',

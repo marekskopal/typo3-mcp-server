@@ -7,6 +7,7 @@ namespace MarekSkopal\MsMcpServer\Tool\File;
 use MarekSkopal\MsMcpServer\Service\FileService;
 use MarekSkopal\MsMcpServer\Tool\Result\FileInfoResult;
 use Mcp\Capability\Attribute\McpTool;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class FileGetInfoTool
 {
@@ -14,7 +15,11 @@ readonly class FileGetInfoTool
     {
     }
 
-    #[McpTool(name: 'file_get_info', description: 'Get metadata for a specific file by its identifier.')]
+    #[McpTool(
+        name: 'file_get_info',
+        description: 'Get metadata for a specific file by its identifier.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
+    )]
     public function execute(string $fileIdentifier, int $storageUid = 1): FileInfoResult
     {
         $result = $this->fileService->getFileInfo($storageUid, $fileIdentifier);

@@ -10,6 +10,7 @@ use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Tool\Helper\CreatePosition;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordCreatedResult;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
+use Mcp\Schema\ToolAnnotations;
 use Psr\Log\LoggerInterface;
 
 /** `<prefix>_create` for a translatable table: the new record is written in the named language. @internal */
@@ -36,6 +37,11 @@ final readonly class TranslatableCreateHandler extends AbstractTableToolHandler
             . ' Available fields: ' . $this->config->writableFieldList() . '.' . $this->config->mmFieldHint()
             . ' Use sysLanguageUid to set the language (0 = default, -1 = all languages).'
             . CreatePosition::DESCRIPTION;
+    }
+
+    public function annotations(): ToolAnnotations
+    {
+        return new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false);
     }
 
     public function __invoke(

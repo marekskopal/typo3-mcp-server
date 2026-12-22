@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\TypoScriptCompilerService;
 use MarekSkopal\MsMcpServer\Tool\Result\TypoScriptRootlineResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class TypoScriptRootlineTool
 {
@@ -23,6 +24,7 @@ readonly class TypoScriptRootlineTool
             . ' that applies, site root first, with its root/clear flags, basedOn chain and static includes.'
             . ' Answers "why does this page get this TypoScript". Use typoscript_get to read a template\'s source,'
             . ' or typoscript_active for the compiled result.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(int $pageId): TypoScriptRootlineResult
     {

@@ -13,6 +13,7 @@ use MarekSkopal\MsMcpServer\Tool\Helper\JsonObjectParser;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordCreatedResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 /**
  * Creates a record in any TCA table, the counterpart of the record_*_batch tools. Tables that are not
@@ -36,6 +37,7 @@ readonly class RecordCreateTool
             . ' translation of an existing record can be created directly by also passing its transOrigPointerField'
             . ' (e.g. l10n_parent) in fields, or with record_translate.'
             . CreatePosition::DESCRIPTION,
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false),
     )]
     public function execute(
         string $tableName,

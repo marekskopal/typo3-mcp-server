@@ -10,6 +10,7 @@ use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordDeletedResult;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 use Psr\Log\LoggerInterface;
 
 /** `<prefix>_delete`. @internal */
@@ -34,6 +35,11 @@ final readonly class DeleteHandler extends AbstractTableToolHandler
     {
         return 'Delete a ' . $this->config->subject() . ' by its uid.'
             . ' Set dryRun to true to check what would happen without deleting anything.';
+    }
+
+    public function annotations(): ToolAnnotations
+    {
+        return new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false);
     }
 
     public function __invoke(int $uid, bool $dryRun = false): RecordDeletedResult

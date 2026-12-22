@@ -11,6 +11,7 @@ use MarekSkopal\MsMcpServer\Tool\Result\BackendGroupListResult;
 use MarekSkopal\MsMcpServer\Tool\Result\BackendGroupSummaryResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class BackendGroupListTool
 {
@@ -31,6 +32,7 @@ readonly class BackendGroupListTool
         description: 'List backend user groups (be_groups). Restricted to admin backend users.'
             . ' Optional substring "search" matches against title (LIKE %search%).'
             . ' Soft-deleted groups are always excluded.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(string $search = '', int $limit = 20, int $offset = 0,): BackendGroupListResult
     {

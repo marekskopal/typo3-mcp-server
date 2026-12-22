@@ -10,6 +10,7 @@ use MarekSkopal\MsMcpServer\Tool\Helper\FieldRejection;
 use MarekSkopal\MsMcpServer\Tool\Helper\JsonObjectParser;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordUpdatedResult;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
+use Mcp\Schema\ToolAnnotations;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -41,6 +42,11 @@ final readonly class UpdateHandler extends AbstractTableToolHandler
         return 'Update an existing ' . $this->config->subject() . '. Pass fields as a JSON object string'
             . ' with field names and their new values. Available fields: ' . $this->config->writableFieldList() . '.'
             . $this->config->mmFieldHint();
+    }
+
+    public function annotations(): ToolAnnotations
+    {
+        return new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false);
     }
 
     public function __invoke(int $uid, string $fields): RecordUpdatedResult

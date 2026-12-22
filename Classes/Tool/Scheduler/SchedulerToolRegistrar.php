@@ -10,6 +10,7 @@ use MarekSkopal\MsMcpServer\Tool\Helper\RegistrarToolRunner;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordListResult;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolFactory;
+use Mcp\Schema\ToolAnnotations;
 use Mcp\Server\Builder;
 use Psr\Log\LoggerInterface;
 use TYPO3\CMS\Core\Database\ConnectionPool;
@@ -184,6 +185,7 @@ readonly class SchedulerToolRegistrar
             description: 'List scheduler tasks with pagination and optional filtering.'
                 . ' Use tasktype for text search by task class name (LIKE; ignored when the column is unavailable).'
                 . ' Use taskGroup to filter by group ID. Use disable (0 or 1) to filter by status.',
+            annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
         );
     }
 }
