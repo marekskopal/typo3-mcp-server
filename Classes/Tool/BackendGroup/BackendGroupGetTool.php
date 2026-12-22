@@ -11,6 +11,7 @@ use MarekSkopal\MsMcpServer\Tool\Result\BackendGroupDetailResult;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordNotFoundResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class BackendGroupGetTool
 {
@@ -46,6 +47,7 @@ readonly class BackendGroupGetTool
         name: 'backend_group_get',
         description: 'Get a single backend user group (be_groups) by uid. Restricted to admin backend users.'
             . ' Returns an error result for soft-deleted or missing groups.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(int $uid): BackendGroupDetailResult|RecordNotFoundResult
     {

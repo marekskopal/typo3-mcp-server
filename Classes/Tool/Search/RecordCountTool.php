@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordCountResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class RecordCountTool
 {
@@ -25,6 +26,7 @@ readonly class RecordCountTool
             . ' In a non-live workspace the count is of workspace-overlaid records, matching record_search;'
             . ' an "exact": false in the response means the result set was too large to overlay in full.'
             . ' Many-to-many relation fields cannot be used as search conditions and are rejected with an error.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(string $tableName, int $pid = -1, string $search = '',): RecordCountResult
     {

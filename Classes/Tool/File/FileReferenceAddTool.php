@@ -12,6 +12,7 @@ use MarekSkopal\MsMcpServer\Tool\Helper\RowField;
 use MarekSkopal\MsMcpServer\Tool\Result\FileReferenceAddedResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 use const JSON_THROW_ON_ERROR;
 
 readonly class FileReferenceAddTool
@@ -37,6 +38,7 @@ readonly class FileReferenceAddTool
             . ' [{"uid": 2, "alternative": "Hall", "title": "Main hall"}, {"uid": 3, "alternative": "Court"}].'
             . ' With the list form, fileUids may be left empty and the files are taken from the list in its order.'
             . ' A field left out falls back to the file\'s own metadata.',
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false),
     )]
     public function execute(string $table, int $uid, string $fieldName, string $fileUids, string $metadata = ''): FileReferenceAddedResult
     {

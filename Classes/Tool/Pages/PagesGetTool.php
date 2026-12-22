@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordNotFoundResult;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordResult;
 use Mcp\Capability\Attribute\McpTool;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class PagesGetTool
 {
@@ -19,6 +20,7 @@ readonly class PagesGetTool
     #[McpTool(
         name: 'pages_get',
         description: 'Get a single page by its uid.' . ' A uid that does not exist is reported as {"found": false}, not an error.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(int $uid): RecordResult|RecordNotFoundResult
     {

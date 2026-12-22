@@ -17,6 +17,7 @@ use MarekSkopal\MsMcpServer\Tool\Result\WorkspaceChangesResult;
 use MarekSkopal\MsMcpServer\Tool\Result\WorkspaceListResult;
 use MarekSkopal\MsMcpServer\Tool\Result\WorkspaceResult;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 use Mcp\Server\Builder;
 use Psr\Log\LoggerInterface;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
@@ -122,6 +123,7 @@ readonly class WorkspaceToolRegistrar
             name: 'workspace_list',
             description: 'List workspaces accessible to the current backend user, including the implicit live workspace (uid 0).'
                 . ' Returns uid, title, and access level (online, member, reviewer, owner, admin).',
+            annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
         );
     }
 
@@ -176,6 +178,7 @@ readonly class WorkspaceToolRegistrar
             name: 'workspace_get',
             description: 'Get workspace metadata by uid. Returns title, custom_stages flag, and current user access level.'
                 . ' Use uid 0 for the live workspace.',
+            annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
         );
     }
 
@@ -221,6 +224,7 @@ readonly class WorkspaceToolRegistrar
             name: 'workspace_switch',
             description: 'Switch the active workspace for the current backend user. Persists to be_users.workspace_id.'
                 . ' Subsequent record reads/writes will use the new workspace context. Use 0 for the live workspace.',
+            annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
         );
     }
 
@@ -323,6 +327,7 @@ readonly class WorkspaceToolRegistrar
                 . ' Optional table filter restricts to a single workspace-aware table.'
                 . ' Each record includes uid (workspace version), liveUid (t3ver_oid, 0 for new placeholders),'
                 . ' state (default, new, deletePlaceholder, movePointer), and stage (-10/-20/0/custom).',
+            annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
         );
     }
 
@@ -381,6 +386,7 @@ readonly class WorkspaceToolRegistrar
             description: 'Publish a workspace version to live (swap). Pass table and workspaceVersionUid.'
                 . ' For new placeholders (t3ver_oid=0) the workspace version becomes the live record.'
                 . ' Requires cms-workspaces extension to handle the version=swap cmdmap action.',
+            annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false),
         );
     }
 
@@ -431,6 +437,7 @@ readonly class WorkspaceToolRegistrar
             name: 'workspace_discard',
             description: 'Discard a workspace version, dropping unpublished changes. Pass table and workspaceVersionUid.'
                 . ' The live record (if any) is unaffected.',
+            annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false),
         );
     }
 
@@ -483,6 +490,7 @@ readonly class WorkspaceToolRegistrar
             description: 'Move a workspace version to a different stage. Pass table, workspaceVersionUid, and stage.'
                 . ' Built-in stages: 0 = editing, -10 = ready to publish, -20 = ready to review.'
                 . ' Custom stage uids (>0) reference sys_workspace_stage. Validates current user access via workspaceCheckStageForCurrent.',
+            annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
         );
     }
 

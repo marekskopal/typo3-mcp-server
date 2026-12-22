@@ -7,6 +7,7 @@ namespace MarekSkopal\MsMcpServer\Tool\Permission;
 use MarekSkopal\MsMcpServer\Service\PermissionService;
 use MarekSkopal\MsMcpServer\Tool\Result\PermissionSummaryResult;
 use Mcp\Capability\Attribute\McpTool;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class PermissionCheckSummaryTool
 {
@@ -20,6 +21,7 @@ readonly class PermissionCheckSummaryTool
             . ' allowed languages, file permissions, and mount points.'
             . ' For an admin, who has unrestricted access, tablesSelect, tablesModify and allowedLanguages are ["*"]'
             . ' and webmounts is [0], the page tree root.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(): PermissionSummaryResult
     {

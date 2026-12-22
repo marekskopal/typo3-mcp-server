@@ -13,6 +13,7 @@ use MarekSkopal\MsMcpServer\Tool\Result\LogEntryResult;
 use MarekSkopal\MsMcpServer\Tool\Result\LogListResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class LogListTool
 {
@@ -56,6 +57,7 @@ readonly class LogListTool
             . ' Each entry carries the formatted "message", the raw template it was built from ("details") and the'
             . ' decoded "data".'
             . ' MCP tool calls are logged here too (type extension, data.tool). "limit" is capped at 500.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(
         int $userId = 0,

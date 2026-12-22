@@ -10,6 +10,7 @@ use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordNotFoundResult;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordResult;
 use Mcp\Capability\Attribute\McpTool;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class ContentGetTool
 {
@@ -21,6 +22,7 @@ readonly class ContentGetTool
         name: 'content_get',
         description: 'Get a single content element by its uid.' . ' A uid that does not exist is reported as {"found": false}, not an error.'
             . FlexFormFieldConverter::HINT,
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(int $uid): RecordResult|RecordNotFoundResult
     {

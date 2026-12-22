@@ -12,6 +12,7 @@ use MarekSkopal\MsMcpServer\Tool\Helper\JsonObjectParser;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordTranslatedResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class RecordTranslateTool
 {
@@ -29,6 +30,7 @@ readonly class RecordTranslateTool
             . ' they are written in the same run, so the new record never carries the "[Translate to …:]" prefix'
             . ' and a page\'s slug is generated from the translated title. Without `fields` the copied texts keep'
             . ' that prefix and pages may come out hidden.',
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false),
     )]
     public function execute(string $table, int $uid, int $targetLanguageId, ?string $fields = null): RecordTranslatedResult
     {

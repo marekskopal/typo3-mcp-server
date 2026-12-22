@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordListResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class ContentSearchTool
 {
@@ -25,6 +26,7 @@ readonly class ContentSearchTool
             . ' Filter by pid and/or sysLanguageUid. Use orderBy and orderDirection for sorting.'
             . ' In a non-live workspace, results are workspace-overlaid: the response carries "hasMore"'
             . ' instead of "total" (a SQL COUNT cannot be overlaid) — page with offset until hasMore is false.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(
         string $search,

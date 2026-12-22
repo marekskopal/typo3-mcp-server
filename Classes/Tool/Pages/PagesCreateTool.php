@@ -12,6 +12,7 @@ use MarekSkopal\MsMcpServer\Tool\Helper\FieldRejection;
 use MarekSkopal\MsMcpServer\Tool\Helper\JsonObjectParser;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordCreatedResult;
 use Mcp\Capability\Attribute\McpTool;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class PagesCreateTool
 {
@@ -27,6 +28,7 @@ readonly class PagesCreateTool
         description: 'Create a new page in the TYPO3 page tree. Pass fields as a JSON object string.'
             . ' Use sysLanguageUid to set the language (0 = default, -1 = all languages).'
             . CreatePosition::DESCRIPTION,
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false),
     )]
     public function execute(
         int $pid,

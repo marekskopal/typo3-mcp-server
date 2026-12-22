@@ -8,6 +8,7 @@ use MarekSkopal\MsMcpServer\Service\DataHandlerService;
 use MarekSkopal\MsMcpServer\Tool\Helper\MoveTarget;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordMovedResult;
 use Mcp\Capability\Attribute\McpTool;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class ContentMoveTool
 {
@@ -19,6 +20,7 @@ readonly class ContentMoveTool
         name: 'content_move',
         description: 'Move a content element. Provide exactly one of: targetPid (move to top of that page)'
             . ' or afterUid (place after that content element, on the same page and column as the sibling).',
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false),
     )]
     public function execute(int $uid, int $targetPid = -1, int $afterUid = 0): RecordMovedResult
     {

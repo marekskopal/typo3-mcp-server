@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordListResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class RecordSearchTool
 {
@@ -32,6 +33,7 @@ readonly class RecordSearchTool
             . ' instead of "total" (a SQL COUNT cannot be overlaid) — page with offset until hasMore is false.'
             . ' Many-to-many relation fields (select/group with an MM table) are returned as lists of related UIDs'
             . ' but cannot be used as search conditions; a condition on one is rejected with an error.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(
         string $tableName,

@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Tool\Result\TableSchemaResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class TableSchemaTool
 {
@@ -20,6 +21,7 @@ readonly class TableSchemaTool
         name: 'table_schema',
         description: 'Get the schema of a database table including field types, labels, select options, and constraints.'
             . ' Use this to discover valid field values before creating or updating records.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(string $tableName): TableSchemaResult
     {

@@ -11,6 +11,7 @@ use MarekSkopal\MsMcpServer\Tool\Result\BackendUserListResult;
 use MarekSkopal\MsMcpServer\Tool\Result\BackendUserSummaryResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class BackendUserListTool
 {
@@ -36,6 +37,7 @@ readonly class BackendUserListTool
             . ' Optional substring "search" matches against username (LIKE %search%).'
             . ' "activeOnly" excludes disabled accounts; "adminOnly" returns only admins.'
             . ' Soft-deleted accounts are always excluded. Sensitive fields (password, mfa) are never returned.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(
         string $search = '',

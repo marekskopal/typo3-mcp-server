@@ -11,6 +11,7 @@ use MarekSkopal\MsMcpServer\Tool\Helper\UidListParser;
 use MarekSkopal\MsMcpServer\Tool\Result\BatchRecordsDeletedResult;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 use Psr\Log\LoggerInterface;
 
 /** `<prefix>_delete_batch`. @internal */
@@ -38,6 +39,11 @@ final readonly class DeleteBatchHandler extends AbstractTableToolHandler
             . ' Non-existent UIDs are skipped and reported in skippedUids.'
             . ' Set dryRun to true to preview the change: the response lists exactly what would be'
             . ' affected and nothing is written.';
+    }
+
+    public function annotations(): ToolAnnotations
+    {
+        return new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false);
     }
 
     public function __invoke(string $uids, bool $dryRun = false): BatchRecordsDeletedResult

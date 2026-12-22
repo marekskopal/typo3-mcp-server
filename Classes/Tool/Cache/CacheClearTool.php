@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\PermissionService;
 use MarekSkopal\MsMcpServer\Tool\Result\CacheClearedResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class CacheClearTool
 {
@@ -20,6 +21,7 @@ readonly class CacheClearTool
         name: 'cache_clear',
         description: 'Clear TYPO3 caches. Scope: "pages" (default) clears page and content caches,'
             . ' "all" clears all caches including system caches, "page" clears cache for a single page (requires pageId).',
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
     )]
     public function execute(string $scope = 'pages', int $pageId = 0): CacheClearedResult
     {

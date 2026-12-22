@@ -8,6 +8,7 @@ use MarekSkopal\MsMcpServer\Service\DataHandlerService;
 use MarekSkopal\MsMcpServer\Tool\Result\FileReferenceRemovedResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class FileReferenceRemoveTool
 {
@@ -19,6 +20,7 @@ readonly class FileReferenceRemoveTool
         name: 'file_reference_remove',
         description: 'Remove file references by their UIDs (from file_reference_list results).'
             . ' This detaches files from the record but does not delete the underlying files.',
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false),
     )]
     public function execute(string $referenceUids): FileReferenceRemovedResult
     {

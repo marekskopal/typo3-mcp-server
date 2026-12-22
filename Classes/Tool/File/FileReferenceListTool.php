@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Tool\Result\FileReferenceListResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 
 readonly class FileReferenceListTool
 {
@@ -20,6 +21,7 @@ readonly class FileReferenceListTool
         name: 'file_reference_list',
         description: 'List all file references attached to a record\'s file/image field.'
             . ' Returns reference UIDs (needed for file_reference_remove), sys_file UIDs (for file_get_info), and metadata overrides.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(string $table, int $uid, string $fieldName): FileReferenceListResult
     {

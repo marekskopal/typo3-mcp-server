@@ -13,6 +13,7 @@ use MarekSkopal\MsMcpServer\Tool\Result\RecordCreatedResult;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordListResult;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolFactory;
+use Mcp\Schema\ToolAnnotations;
 use Mcp\Server\Builder;
 use Psr\Log\LoggerInterface;
 
@@ -173,6 +174,7 @@ readonly class TypoScriptToolRegistrar
                 . ' Use title for text search (LIKE), root (0 or 1) to find site root templates,'
                 . ' hidden (0 or 1) to filter by status, and pid to limit to one page (0 = all pages).'
                 . ' The constants and config source is not included here; read it with typoscript_get.',
+            annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
         );
     }
 
@@ -227,6 +229,7 @@ readonly class TypoScriptToolRegistrar
                 . ' source; and fields as JSON for the rest: include_static_file (comma-separated'
                 . ' "EXT:<key>/<path>" identifiers), basedOn (comma-separated sys_template uids),'
                 . ' includeStaticAfterBasedOn, static_file_mode, description, hidden, starttime, endtime.',
+            annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false),
         );
     }
 }

@@ -13,6 +13,7 @@ use MarekSkopal\MsMcpServer\Tool\Result\RecordCreatedResult;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordListResult;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolFactory;
+use Mcp\Schema\ToolAnnotations;
 use Mcp\Server\Builder;
 use Psr\Log\LoggerInterface;
 use TYPO3\CMS\Core\Utility\ExtensionManagementUtility;
@@ -175,6 +176,7 @@ readonly class RedirectToolRegistrar
             description: 'List redirect records with pagination and optional filtering.'
                 . ' Use sourceHost, sourcePath, target for text search (LIKE).'
                 . ' Use disabled (0 or 1) to filter by status. Use pid to filter by page (0 = all pages).',
+            annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
         );
     }
 
@@ -223,6 +225,7 @@ readonly class RedirectToolRegistrar
                 . ' Optional: pid (default 0), targetStatuscode (default 301),'
                 . ' fields as JSON for additional options: is_regexp, force_https, keep_query_parameters,'
                 . ' respect_query_parameters, protected, disabled, description, starttime, endtime.',
+            annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false),
         );
     }
 }

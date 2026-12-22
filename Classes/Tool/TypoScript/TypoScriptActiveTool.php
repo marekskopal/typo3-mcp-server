@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\Service\TypoScriptCompilerService;
 use MarekSkopal\MsMcpServer\Tool\Result\TypoScriptCompiledResult;
 use Mcp\Capability\Attribute\McpTool;
 use Mcp\Exception\ToolCallException;
+use Mcp\Schema\ToolAnnotations;
 use const ARRAY_FILTER_USE_KEY;
 
 readonly class TypoScriptActiveTool
@@ -36,6 +37,7 @@ readonly class TypoScriptActiveTool
             . ' Output is capped at 2000 entries per section; narrow with path when the result is truncated.'
             . ' Conditions are evaluated without an HTTP request, so request-dependent conditions take their'
             . ' default branch. Use typoscript_rootline to see which templates produced this.',
+        annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
     )]
     public function execute(int $pageId, string $type = 'setup', string $path = ''): TypoScriptCompiledResult
     {

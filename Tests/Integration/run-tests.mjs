@@ -142,6 +142,9 @@ class IntegrationTestRunner {
         for (const t of tools) this.availableTools.add(t.name);
         log(`  Tools: ${tools.length}`);
 
+        const unannotated = tools.filter((t) => typeof t.annotations?.readOnlyHint !== 'boolean').map((t) => t.name);
+        this.check('tools/list: every tool states readOnlyHint', unannotated.length === 0, `missing on ${unannotated.join(', ')}`);
+
         try {
             const r = await this.client.listResources();
             log(`  Resources: ${r.resources?.length ?? 0}`);

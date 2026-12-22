@@ -8,6 +8,7 @@ use MarekSkopal\MsMcpServer\Logging\AuditLogger;
 use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordListResult;
 use MarekSkopal\MsMcpServer\Tool\Table\TableToolConfig;
+use Mcp\Schema\ToolAnnotations;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -37,6 +38,11 @@ final readonly class ListHandler extends AbstractTableToolHandler
     {
         return 'List ' . $this->config->subject() . 's by parent page ID with pagination.'
             . ' Use selectFields (comma-separated) to choose which fields to return.' . $this->config->mmReadHint();
+    }
+
+    public function annotations(): ToolAnnotations
+    {
+        return new ToolAnnotations(readOnlyHint: true, openWorldHint: false);
     }
 
     public function __invoke(int $pid = 0, int $limit = 20, int $offset = 0, string $selectFields = ''): RecordListResult
