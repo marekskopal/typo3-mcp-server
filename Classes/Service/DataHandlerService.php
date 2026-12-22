@@ -10,10 +10,12 @@ use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
 use TYPO3\CMS\Backend\Utility\BackendUtility;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
+use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\DataHandling\DataHandler;
 use TYPO3\CMS\Core\Exception\SiteNotFoundException;
 use TYPO3\CMS\Core\Site\SiteFinder;
 use TYPO3\CMS\Core\Utility\GeneralUtility;
+use TYPO3\CMS\Core\Versioning\VersionState;
 
 readonly class DataHandlerService
 {
@@ -24,6 +26,7 @@ readonly class DataHandlerService
         private TcaSchemaService $tcaSchemaService = new TcaSchemaService(),
         private LocalizationFieldOverrideHook $localizationFieldOverrideHook = new LocalizationFieldOverrideHook(),
         private ?FlexFormFieldConverter $flexFormFieldConverter = null,
+        private WorkspaceContextService $workspaceContext = new WorkspaceContextService(),
     ) {
     }
 
@@ -146,9 +149,43 @@ readonly class DataHandlerService
         }
     }
 
-    /** @param list<int> $uids */
+    /**
+     * Deletes the records; one that is already deleted in the current workspace stays deleted.
+     *
+     * In a workspace the records are deleted one by one, because deleting a record also marks its
+     * translations as deleted: if one of those is in the list as well, its state has changed by the
+     * time it is its turn. All records are attempted before the failures are reported, as DataHandler
+     * does for a command map with several records.
+     *
+     * @param list<int> $uids
+     */
     public function deleteRecords(string $table, array $uids): void
     {
+        if ($this->deletesInWorkspace($table)) {
+            $failures = [];
+            foreach ($uids as $uid) {
+                try {
+                    $this->deleteInWorkspace($table, $uid);
+                } catch (ToolCallException $e) {
+                    $failures[] = $e;
+                }
+            }
+
+            if (count($failures) > 1) {
+                throw new ToolCallException(
+                    implode(' | ', array_map(static fn (ToolCallException $e): string => $e->getMessage(), $failures)),
+                    1712000021,
+                    $failures[0],
+                );
+            }
+
+            if ($failures !== []) {
+                throw $failures[0];
+            }
+
+            return;
+        }
+
         $cmdmap = [];
         foreach ($uids as $uid) {
             $cmdmap[$uid] = ['delete' => 1];
@@ -192,9 +229,76 @@ readonly class DataHandlerService
 
     public function deleteRecord(string $table, int $uid): void
     {
+        if (!$this->deletesInWorkspace($table)) {
+            $this->runDelete($table, $uid, sprintf('deleting %s:%d', $table, $uid));
+
+            return;
+        }
+
+        if (!$this->deleteInWorkspace($table, $uid)) {
+            throw new ToolCallException(
+                sprintf('%s:%d is already deleted in the current workspace. Nothing was changed.', $table, $uid),
+                1725700011,
+            );
+        }
+    }
+
+    private function deletesInWorkspace(string $table): bool
+    {
+        return !$this->workspaceContext->isLive() && $this->workspaceContext->isTableWorkspaceAware($table);
+    }
+
+    /**
+     * DataHandler's `delete` means "discard" for a record whose version in the workspace is a delete
+     * placeholder or a move pointer (DataHandler::deleteAction()): the first would bring a deleted
+     * record back, the second only undo the move. Both would then be reported as a deletion.
+     *
+     * @return bool false when the record was already deleted in the workspace
+     */
+    private function deleteInWorkspace(string $table, int $uid): bool
+    {
+        $liveUid = $this->workspaceContext->resolveLiveUid($table, $uid);
+        if ($liveUid === null) {
+            throw new ToolCallException(
+                sprintf(
+                    '%s:%d is a workspace version, not a record. Pass the uid of the live record to delete it,'
+                        . ' or use workspace_discard to drop the change.',
+                    $table,
+                    $uid,
+                ),
+                1725700012,
+            );
+        }
+
+        $state = $this->workspaceContext->findVersionState($table, $liveUid);
+        if ($state === VersionState::DELETE_PLACEHOLDER) {
+            return false;
+        }
+
+        $subject = sprintf('deleting %s:%d', $table, $liveUid);
+        if ($state !== VersionState::MOVE_POINTER) {
+            $this->runDelete($table, $liveUid, $subject);
+
+            return true;
+        }
+
+        // The version holds the move and every edit made in the workspace. Discarding needs fewer
+        // permissions than deleting, so without the transaction a refused delete would destroy them.
+        GeneralUtility::makeInstance(ConnectionPool::class)->getConnectionForTable($table)->transactional(
+            function () use ($table, $liveUid, $subject): void {
+                $this->runDelete($table, $liveUid, $subject);
+                $this->runDelete($table, $liveUid, $subject);
+            },
+        );
+
+        return true;
+    }
+
+    private function runDelete(string $table, int $uid, string $subject): void
+    {
         $dataHandler = GeneralUtility::makeInstance(DataHandler::class);
         $dataHandler->start([], [$table => [$uid => ['delete' => 1]]]);
-        $this->processCmdmap($dataHandler, sprintf('deleting %s:%d', $table, $uid), $table, $uid);
+        $this->processCmdmap($dataHandler, $subject, $table, $uid);
     }
 
     /**

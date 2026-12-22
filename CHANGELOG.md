@@ -7,7 +7,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
-- Every tool now carries MCP annotations, including the generated table tools and the redirect, scheduler, TypoScript and workspace tools, so a client can tell reads from writes without parsing descriptions, e.g. to ask for confirmation only where it matters. Reads set `readOnlyHint`. Writes set `destructiveHint` (true when existing content is overwritten, moved or removed; false for create, copy, upload and translate, and for clearing caches, switching the workspace and setting a stage) and `idempotentHint` (false for record deletes: in a workspace, TYPO3 answers a second delete by discarding the first, which restores the record). Only `file_upload_from_url` is marked `openWorldHint`. These are hints for the client; permission checks are unchanged.
+- Every tool now carries MCP annotations, including the generated table tools and the redirect, scheduler, TypoScript and workspace tools, so a client can tell reads from writes without parsing descriptions, e.g. to ask for confirmation only where it matters. Reads set `readOnlyHint`. Writes set `destructiveHint` (true when existing content is overwritten, moved or removed; false for create, copy, upload and translate, and for clearing caches, switching the workspace and setting a stage) and `idempotentHint`. Only `file_upload_from_url` is marked `openWorldHint`. These are hints for the client; permission checks are unchanged.
+
+### Fixed
+- **Deleting in a workspace no longer undoes earlier changes while reporting success.** TYPO3's DataHandler discards a record's workspace version instead of deleting the record when that version is a delete placeholder or a move, so deleting a record twice restored it, and deleting a moved record only moved it back. All delete tools now refuse a record that is already deleted in the workspace, and delete a moved one. A batch with a record and its own translation deletes both; before, the translation came back. If TYPO3 refuses to delete a moved record, its move and edits are kept.
+- The single delete tools refuse a uid that does not exist or that the user may not read, in the live workspace too. Before, a missing uid was reported as deleted.
+- **Records deleted in the current workspace are no longer returned by the read tools.** The get, list, search and count tools, `file_reference_list` and the `dryRun` previews still treated them as existing, because TYPO3's `BackendUtility::workspaceOL()` returns a delete placeholder instead of dropping it.
+- The batch tools report records that are deleted in the current workspace in `skippedUids` instead of treating them as existing.
 
 ## [1.6.0] - 2026-12-20
 

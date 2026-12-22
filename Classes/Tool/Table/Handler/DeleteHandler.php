@@ -39,21 +39,20 @@ final readonly class DeleteHandler extends AbstractTableToolHandler
 
     public function annotations(): ToolAnnotations
     {
-        return new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false);
+        return new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false);
     }
 
     public function __invoke(int $uid, bool $dryRun = false): RecordDeletedResult
     {
         return $this->run(
             function () use ($uid, $dryRun): RecordDeletedResult {
-                if ($dryRun) {
-                    // A preview that skipped this would answer "would delete" for a uid that does
-                    // not exist or that this user cannot see. findByUid() applies the same read
-                    // permissions, so the preview agrees with what the real call would do.
-                    if ($this->recordService->findByUid($this->config->tableName, $uid, ['uid']) === null) {
-                        throw new ToolCallException($this->config->subjectSentenceStart() . ' not found: ' . $uid);
-                    }
+                // For the real call as well as the preview: findByUid() applies the read permissions and the
+                // workspace, so a missing, a hidden and an already deleted record all get the same answer.
+                if ($this->recordService->findByUid($this->config->tableName, $uid, ['uid']) === null) {
+                    throw new ToolCallException($this->config->subjectSentenceStart() . ' not found: ' . $uid);
+                }
 
+                if ($dryRun) {
                     return new RecordDeletedResult($uid, dryRun: true);
                 }
 

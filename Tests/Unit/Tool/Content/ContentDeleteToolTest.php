@@ -49,6 +49,23 @@ final class ContentDeleteToolTest extends TestCase
         $tool->execute(999, dryRun: true);
     }
 
+    /** Missing, hidden and already deleted must look the same, and must not be reported as deleted. */
+    public function testExecuteRefusesAnUnreachableRecord(): void
+    {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('findByUid')->willReturn(null);
+
+        $dataHandlerService = $this->createMock(DataHandlerService::class);
+        $dataHandlerService->expects(self::never())->method('deleteRecord');
+
+        $tool = new ContentDeleteTool($dataHandlerService, $recordService);
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('not found or not accessible: 999');
+
+        $tool->execute(999);
+    }
+
     public function testExecuteDeletesContentAndReturnsResult(): void
     {
         $dataHandlerService = $this->createMock(DataHandlerService::class);
@@ -56,7 +73,7 @@ final class ContentDeleteToolTest extends TestCase
             ->method('deleteRecord')
             ->with('tt_content', 42);
 
-        $tool = new ContentDeleteTool($dataHandlerService, $this->createStub(RecordService::class));
+        $tool = new ContentDeleteTool($dataHandlerService, $this->findingRecordService());
         $result = $tool->execute(42);
 
         self::assertInstanceOf(RecordDeletedResult::class, $result);
@@ -70,11 +87,19 @@ final class ContentDeleteToolTest extends TestCase
             ->method('deleteRecord')
             ->willThrowException(new \RuntimeException('DataHandler error'));
 
-        $tool = new ContentDeleteTool($dataHandlerService, $this->createStub(RecordService::class));
+        $tool = new ContentDeleteTool($dataHandlerService, $this->findingRecordService());
 
         $this->expectException(\RuntimeException::class);
         $this->expectExceptionMessage('DataHandler error');
 
         $tool->execute(1);
+    }
+
+    private function findingRecordService(): RecordService
+    {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('findByUid')->willReturn(['uid' => 1]);
+
+        return $recordService;
     }
 }

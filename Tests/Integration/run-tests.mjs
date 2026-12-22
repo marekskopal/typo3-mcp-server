@@ -949,6 +949,155 @@ class IntegrationTestRunner {
         await this.testTool('typoscript_delete', { uid: tsUid });
     }
 
+    /**
+     * DataHandler::deleteAction() discards a delete placeholder or a move pointer instead of deleting
+     * (TMS-77), so a delete that follows another change in the workspace must be checked by its effect.
+     */
+    async testWorkspaceDeletes() {
+        section('Workspace Deletes');
+
+        const list = this.availableTools.has('workspace_list') ? await this.callToolSafe('workspace_list', {}) : null;
+        const workspace = Array.isArray(list) ? list.find(w => w.uid !== 0) : null;
+        if (!workspace) {
+            skip('workspace deletes', 'no test workspace');
+            return;
+        }
+
+        const createPage = async (title, pid = 1) =>
+            (await this.callTool('pages_create', { pid, fields: JSON.stringify({ title, doktype: 1, hidden: 0 }) })).uid;
+        const createContent = async (pid, header) =>
+            (await this.callTool('content_create', { pid, fields: JSON.stringify({ header, CType: 'text' }) })).uid;
+        const createContentInLive = async (header) => {
+            await this.callTool('workspace_switch', { workspaceId: 0 });
+            const uid = await createContent(pages[0], header);
+            await this.callTool('workspace_switch', { workspaceId: workspace.uid });
+            return uid;
+        };
+        const states = async (table) => {
+            const changes = await this.callTool('workspace_changes_list', { table, limit: 500 });
+            return Object.fromEntries((changes?.tables?.[table] ?? []).map(c => [c.liveUid || c.uid, c.state]));
+        };
+        const refusal = async (name, args) => {
+            try {
+                await this.callTool(name, args);
+                return null;
+            } catch (e) {
+                return e.message;
+            }
+        };
+
+        const pages = [];
+        try {
+            const source = await createPage('WS Delete Source');
+            pages.push(source);
+            const target = await createPage('WS Delete Target');
+            pages.push(target);
+            const translatedPage = await this.callTool('record_translate', { table: 'pages', uid: source, targetLanguageId: 1 });
+            const [twice, moved, batchA, batchB, parent, edited] = [
+                await createContent(source, 'twice'),
+                await createContent(source, 'moved'),
+                await createContent(source, 'batch a'),
+                await createContent(source, 'batch b'),
+                await createContent(source, 'parent'),
+                await createContent(source, 'edited'),
+            ];
+            const { uid: translation } = await this.callTool('record_translate', {
+                table: 'tt_content', uid: parent, targetLanguageId: 1,
+            });
+
+            await this.callTool('workspace_switch', { workspaceId: workspace.uid });
+
+            await this.callTool('content_delete', { uid: twice });
+            const twiceError = await refusal('content_delete', { uid: twice });
+            this.check('workspace delete: a second delete does not restore the record',
+                (await states('tt_content'))[twice] === 'deletePlaceholder', `state is ${(await states('tt_content'))[twice]}`);
+            this.check('workspace delete: a second delete is refused', twiceError?.includes('not found') === true, `got ${twiceError}`);
+
+            // Reads have to agree: workspaceOL() hands a delete placeholder back instead of dropping it.
+            const gone = await this.callTool('content_get', { uid: twice });
+            this.check('workspace delete: content_get no longer finds the record', gone.found === false, `got ${JSON.stringify(gone).slice(0, 200)}`);
+            const listed = await this.callTool('content_list', { pid: source, limit: 100 });
+            this.check('workspace delete: content_list omits the record and keeps the others',
+                !listed.records.some(r => r.uid === twice) && listed.records.some(r => r.uid === batchB),
+                `got uids ${listed.records.map(r => r.uid).join(', ')}`);
+            const preview = await refusal('content_delete', { uid: twice, dryRun: true });
+            this.check('workspace delete: dryRun refuses a deleted record too', preview !== null, 'the preview said it would be deleted');
+
+            await this.callTool('content_move', { uid: moved, targetPid: target });
+            await this.callTool('content_delete', { uid: moved });
+            this.check('workspace delete: a moved record is deleted, not moved back',
+                (await states('tt_content'))[moved] === 'deletePlaceholder', `state is ${(await states('tt_content'))[moved]}`);
+
+            // The target page lists a moved record under the uid of its version, so that uid has to work.
+            const movedByVersion = await createContentInLive('moved by version uid');
+            await this.callTool('content_move', { uid: movedByVersion, targetPid: target });
+            const onTarget = (await this.callTool('content_list', { pid: target, limit: 100 })).records
+                .filter(r => r.header === 'moved by version uid').map(r => r.uid);
+            this.check('workspace delete: the target page lists the moved record', onTarget.length === 1, `got ${JSON.stringify(onTarget)}`);
+            const versionPreview = await refusal('record_delete_batch', { tableName: 'tt_content', uids: String(onTarget[0]), dryRun: true });
+            const versionDelete = await refusal('content_delete', { uid: onTarget[0] });
+            this.check('workspace delete: a moved record can be deleted by the uid the list returns',
+                versionPreview === null && versionDelete === null && (await states('tt_content'))[movedByVersion] === 'deletePlaceholder',
+                `preview ${versionPreview}, delete ${versionDelete}, state ${(await states('tt_content'))[movedByVersion]}`);
+
+            await this.callTool('content_update', { uid: edited, fields: JSON.stringify({ header: 'edited in ws' }) });
+            await this.callTool('content_delete', { uid: edited });
+            this.check('workspace delete: an edited record is deleted',
+                (await states('tt_content'))[edited] === 'deletePlaceholder', `state is ${(await states('tt_content'))[edited]}`);
+
+            await this.callTool('content_delete', { uid: batchA });
+            const batch = await this.callTool('record_delete_batch', { tableName: 'tt_content', uids: `${batchA},${batchB}` });
+            const batchStates = await states('tt_content');
+            this.check('workspace batch delete: an already deleted record stays deleted',
+                batchStates[batchA] === 'deletePlaceholder' && batchStates[batchB] === 'deletePlaceholder',
+                `states are ${batchStates[batchA]} / ${batchStates[batchB]}`);
+            this.check('workspace batch delete: an already deleted record is reported as skipped',
+                JSON.stringify(batch.skippedUids) === JSON.stringify([batchA]), `got ${JSON.stringify(batch)}`);
+
+            // Deleting the parent marks its translation as deleted too, before the batch reaches it.
+            await this.callTool('record_delete_batch', { tableName: 'tt_content', uids: `${parent},${translation}` });
+            const cascade = await states('tt_content');
+            this.check('workspace batch delete: a record with its own translation deletes both',
+                cascade[parent] === 'deletePlaceholder' && cascade[translation] === 'deletePlaceholder',
+                `states are ${cascade[parent]} / ${cascade[translation]}`);
+
+            const fresh = await createContent(source, 'new in ws');
+            await this.callTool('content_delete', { uid: fresh });
+            this.check('workspace delete: a record created in the workspace is removed',
+                (await states('tt_content'))[fresh] === undefined, `state is ${(await states('tt_content'))[fresh]}`);
+
+            await this.callTool('pages_update', { uid: target, fields: JSON.stringify({ title: 'WS edited' }) });
+            const pageChanges = await this.callTool('workspace_changes_list', { table: 'pages', limit: 500 });
+            const version = pageChanges.tables.pages.find(c => c.liveUid === target);
+            const versionError = await refusal('pages_delete', { uid: version.uid });
+            this.check('workspace delete: a version uid is refused instead of discarding the change',
+                versionError !== null && (await states('pages'))[target] === 'default',
+                `error ${versionError}, state ${(await states('pages'))[target]}`);
+
+            await this.callTool('pages_move', { uid: source, targetPid: target });
+            await this.callTool('pages_delete', { uid: source });
+            this.check('workspace delete: a moved page is deleted with its translation',
+                (await states('pages'))[source] === 'deletePlaceholder' && (await states('pages'))[translatedPage.uid] === 'deletePlaceholder',
+                `states are ${(await states('pages'))[source]} / ${(await states('pages'))[translatedPage.uid]}`);
+        } catch (e) {
+            this.failed.push({ tool: 'workspace deletes', error: e.message });
+            fail('workspace deletes', e.message);
+        } finally {
+            // Leave the workspace empty for a rerun, then drop the live fixtures.
+            await this.callToolSafe('workspace_switch', { workspaceId: workspace.uid });
+            for (const table of ['tt_content', 'pages']) {
+                const changes = await this.callToolSafe('workspace_changes_list', { table, limit: 500 });
+                for (const change of changes?.tables?.[table] ?? []) {
+                    await this.callToolSafe('workspace_discard', { table, workspaceVersionUid: change.uid });
+                }
+            }
+            await this.callToolSafe('workspace_switch', { workspaceId: 0 });
+            for (const uid of pages) {
+                await this.callToolSafe('pages_delete', { uid });
+            }
+        }
+    }
+
     async testWorkspaceOperations(pageUid) {
         section('Workspace Operations');
 
@@ -1630,6 +1779,49 @@ class IntegrationTestRunner {
         }
     }
 
+    /** A non-admin inside a workspace (user "workspace-editor", page 81: edit but not delete). */
+    async runWorkspaceEditorScenario() {
+        await this.discoverCapabilities();
+        section('Workspace editor: refused deletes');
+        if (!this.availableTools.has('workspace_switch')) {
+            skip('workspace editor', 'typo3/cms-workspaces not installed');
+            return;
+        }
+
+        const refusal = async (uid) => {
+            try {
+                await this.callTool('pages_delete', { uid });
+                return null;
+            } catch (e) {
+                return e.message.replaceAll(String(uid), 'UID');
+            }
+        };
+        const change = async () => (await this.callTool('workspace_changes_list', { table: 'pages' }))
+            .tables?.pages?.find(c => c.liveUid === 81);
+
+        await this.callTool('workspace_switch', { workspaceId: 1 });
+        try {
+            await this.callTool('pages_move', { uid: 81, afterUid: 80 });
+            await this.callTool('pages_update', { uid: 81, fields: JSON.stringify({ title: 'Edited after the move' }) });
+            this.check('fixture: the page is moved in the workspace', (await change())?.state === 'movePointer', `got ${JSON.stringify(await change())}`);
+
+            const error = await refusal(81);
+            this.check('pages_delete without delete permission is refused', error !== null, 'the page was deleted');
+            this.check('a refused delete keeps the move and the edits', (await change())?.state === 'movePointer'
+                && (await this.callTool('pages_get', { uid: 81 })).title === 'Edited after the move',
+            `state ${(await change())?.state}, title ${(await this.callToolSafe('pages_get', { uid: 81 }))?.title}, error ${error}`);
+
+            const [hidden, missing] = [await refusal(91), await refusal(999999)];
+            this.check('pages_delete answers alike for a hidden and a missing page', hidden !== null && hidden === missing, `hidden: ${hidden} / missing: ${missing}`);
+        } finally {
+            const left = await change();
+            if (left) {
+                await this.callToolSafe('workspace_discard', { table: 'pages', workspaceVersionUid: left.uid });
+            }
+            await this.callToolSafe('workspace_switch', { workspaceId: 0 });
+        }
+    }
+
     // ---- Main execution ----
 
     async run() {
@@ -1659,6 +1851,7 @@ class IntegrationTestRunner {
         await this.testMMRelationFields(pageUid);
         await this.testTypoScriptOperations(pageUid);
         await this.testWorkspaceOperations(pageUid);
+        await this.testWorkspaceDeletes();
         await this.cleanupRecords(pageUid, childUid, contentUid);
 
         // Check for any tools that were discovered but not tested
@@ -1739,9 +1932,25 @@ async function main() {
 
     await editorRunner.disconnect();
 
-    const success = runner.printReport();
-    const editorSuccess = editorRunner.printReport();
-    process.exit(success && editorSuccess ? 0 : 1);
+    // ---- Non-admin with workspace access ----
+    log(`\n${c.bold}=== Workspace Editor Scenario ===${c.reset}`);
+    const workspaceRunner = new IntegrationTestRunner('workspace-editor');
+
+    try {
+        await workspaceRunner.connect();
+        await workspaceRunner.runWorkspaceEditorScenario();
+    } catch (e) {
+        log(`\n${c.red}Fatal error in workspace editor scenario: ${e.message}${c.reset}`);
+        if (e.stack) log(e.stack);
+        await workspaceRunner.disconnect();
+        process.exit(2);
+    }
+
+    await workspaceRunner.disconnect();
+
+    // Each report is printed, whatever the ones before it say.
+    const results = [runner, editorRunner, workspaceRunner].map((r) => r.printReport());
+    process.exit(results.every(Boolean) ? 0 : 1);
 }
 
 main();

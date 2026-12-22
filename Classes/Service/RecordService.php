@@ -156,12 +156,15 @@ readonly class RecordService
         // batch-tool "skipped" responses become a UID existence oracle for restricted pages.
         $this->applyPageReadConstraint($queryBuilder, $table);
 
-        /** @var list<array{uid: int|string}> $rows */
         $rows = $queryBuilder
             ->executeQuery()
             ->fetchAllAssociative();
 
-        return array_map(static fn(array $row): int => (int) $row['uid'], $rows);
+        // A record deleted in the workspace still has its live row; only the overlay drops it.
+        /** @var list<array{uid: int|string}> $existing */
+        $existing = $this->workspaceContext->overlayMany($table, $rows);
+
+        return array_map(static fn(array $row): int => (int) $row['uid'], $existing);
     }
 
     /**

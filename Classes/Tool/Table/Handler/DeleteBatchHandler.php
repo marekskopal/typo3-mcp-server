@@ -43,7 +43,7 @@ final readonly class DeleteBatchHandler extends AbstractTableToolHandler
 
     public function annotations(): ToolAnnotations
     {
-        return new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false);
+        return new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false);
     }
 
     public function __invoke(string $uids, bool $dryRun = false): BatchRecordsDeletedResult
