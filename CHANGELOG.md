@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-22
+
 ### Added
 - Every tool now carries MCP annotations, including the generated table tools and the redirect, scheduler, TypoScript and workspace tools, so a client can tell reads from writes without parsing descriptions, e.g. to ask for confirmation only where it matters. Reads set `readOnlyHint`. Writes set `destructiveHint` (true when existing content is overwritten, moved or removed; false for create, copy, upload and translate, and for clearing caches, switching the workspace and setting a stage) and `idempotentHint`. Only `file_upload_from_url` is marked `openWorldHint`. These are hints for the client; permission checks are unchanged.
 
