@@ -721,6 +721,27 @@ final class RecordServiceTest extends TestCase
         self::assertSame(2, $translations[1]['sys_language_uid']);
     }
 
+    public function testFindTranslationsShowsWhatTheWorkspaceShows(): void
+    {
+        $service = new RecordService(
+            $this->createOverlayConnectionPool([
+                ['uid' => 87, 'language' => 1, 't3ver_oid' => 0],
+                ['uid' => 88, 'language' => 2, 't3ver_oid' => 0],
+                // The version of 88, which was moved in the workspace.
+                ['uid' => 95, 'language' => 2, 't3ver_oid' => 88],
+                ['uid' => 96, 'language' => 3, 't3ver_oid' => 0],
+            ]),
+            $this->createWorkspaceContext([87]),
+            $this->createAllowingPermissionService(),
+            $this->createMmRelationResolver(),
+        );
+
+        self::assertSame(
+            [['uid' => 88, 'sys_language_uid' => 2], ['uid' => 96, 'sys_language_uid' => 3]],
+            $service->findTranslations('tx_test_team', 42, 'language', 'l10n_parent'),
+        );
+    }
+
     public function testSearchAppliesPagePermissionRestrictionForNonAdminOnPagesTable(): void
     {
         $addedToListRestrictions = [];
