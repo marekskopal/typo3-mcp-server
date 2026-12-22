@@ -10,6 +10,7 @@ use TYPO3\CMS\Core\Database\Query\QueryBuilder;
 use TYPO3\CMS\Core\Database\Query\Restriction\DeletedRestriction;
 use TYPO3\CMS\Core\Database\Query\Restriction\WorkspaceRestriction;
 use TYPO3\CMS\Core\Utility\GeneralUtility;
+use TYPO3\CMS\Core\Versioning\VersionState;
 
 readonly class WorkspaceContextService
 {
@@ -59,6 +60,39 @@ readonly class WorkspaceContextService
     }
 
     /**
+     * The state of the version the current workspace holds for a record given by its live uid, or
+     * null when the workspace has not changed the record.
+     */
+    public function findVersionState(string $table, int $uid): ?VersionState
+    {
+        $version = BackendUtility::getWorkspaceVersionOfRecord($this->getCurrentWorkspaceId(), $table, $uid, 'uid,t3ver_state');
+        $state = is_array($version) ? $version['t3ver_state'] ?? null : null;
+
+        return is_numeric($state) ? VersionState::tryFrom((int) $state) : null;
+    }
+
+    /**
+     * The uid of the live record behind $uid: $uid itself for a record of its own, the original for a
+     * record moved in the current workspace, and null for any other version. Reads return a moved
+     * record on its new page under the uid of the version, so that one has to be accepted.
+     */
+    public function resolveLiveUid(string $table, int $uid): ?int
+    {
+        $row = BackendUtility::getRecord($table, $uid, 't3ver_oid,t3ver_wsid,t3ver_state', '', false) ?? [];
+        $integer = static fn (string $field): int => is_numeric($row[$field] ?? null) ? (int) $row[$field] : 0;
+
+        $liveUid = $integer('t3ver_oid');
+        if ($liveUid === 0) {
+            return $uid;
+        }
+
+        return $integer('t3ver_wsid') === $this->getCurrentWorkspaceId()
+            && $integer('t3ver_state') === VersionState::MOVE_POINTER->value
+                ? $liveUid
+                : null;
+    }
+
+    /**
      * Apply the default restrictions for MCP queries to the QueryBuilder:
      * - DeletedRestriction (no-op for tables without soft-delete capability)
      * - WorkspaceRestriction (only when the table is workspace-aware)
@@ -94,6 +128,13 @@ readonly class WorkspaceContextService
         BackendUtility::workspaceOL($table, $row, $this->getCurrentWorkspaceId());
 
         if (!is_array($row)) {
+            return null;
+        }
+
+        // workspaceOL() swaps in the workspace version and leaves dropping a deleted record to its
+        // caller. It always adds t3ver_state to the version it swaps in, whatever was selected.
+        $state = $row['t3ver_state'] ?? null;
+        if (is_numeric($state) && (int) $state === VersionState::DELETE_PLACEHOLDER->value) {
             return null;
         }
 

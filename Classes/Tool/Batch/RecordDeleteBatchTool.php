@@ -25,7 +25,7 @@ readonly class RecordDeleteBatchTool
             . ' Non-existent UIDs are skipped and reported in skippedUids.'
             . ' Set dryRun to true to preview the change: the response lists exactly what would be'
             . ' affected and nothing is written.',
-        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false),
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false),
     )]
     public function execute(string $tableName, string $uids, bool $dryRun = false): BatchRecordsDeletedResult
     {

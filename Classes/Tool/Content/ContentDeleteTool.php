@@ -21,18 +21,17 @@ readonly class ContentDeleteTool
         name: 'content_delete',
         description: 'Delete a content element by its uid.'
             . ' Set dryRun to true to check what would happen without deleting anything.',
-        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false),
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false),
     )]
     public function execute(int $uid, bool $dryRun = false): RecordDeletedResult
     {
-        if ($dryRun) {
-            // A preview that skipped this would answer "would delete" for a uid that does not exist
-            // or that this user cannot see. findByUid() applies the same read permissions, so the
-            // preview agrees with what the real call would do.
-            if ($this->recordService->findByUid('tt_content', $uid, ['uid']) === null) {
-                throw new ToolCallException('Content element not found or not accessible: ' . $uid);
-            }
+        // For the real call as well as the preview: findByUid() applies the read permissions and the
+        // workspace, so a missing, a hidden and an already deleted record all get the same answer.
+        if ($this->recordService->findByUid('tt_content', $uid, ['uid']) === null) {
+            throw new ToolCallException('Content element not found or not accessible: ' . $uid);
+        }
 
+        if ($dryRun) {
             return new RecordDeletedResult($uid, dryRun: true);
         }
 

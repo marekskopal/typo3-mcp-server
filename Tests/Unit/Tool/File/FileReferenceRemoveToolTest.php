@@ -18,8 +18,8 @@ final class FileReferenceRemoveToolTest extends TestCase
     {
         $dataHandlerService = $this->createMock(DataHandlerService::class);
         $dataHandlerService->expects(self::once())
-            ->method('deleteRecord')
-            ->with('sys_file_reference', 201);
+            ->method('deleteRecords')
+            ->with('sys_file_reference', [201]);
 
         $tool = new FileReferenceRemoveTool($dataHandlerService);
         $result = $tool->execute('201');
@@ -32,12 +32,9 @@ final class FileReferenceRemoveToolTest extends TestCase
     public function testExecuteRemovesMultipleReferences(): void
     {
         $dataHandlerService = $this->createMock(DataHandlerService::class);
-        $dataHandlerService->expects(self::exactly(3))
-            ->method('deleteRecord')
-            ->willReturnCallback(function (string $table, int $uid): void {
-                self::assertSame('sys_file_reference', $table);
-                self::assertContains($uid, [201, 202, 203]);
-            });
+        $dataHandlerService->expects(self::once())
+            ->method('deleteRecords')
+            ->with('sys_file_reference', [201, 202, 203]);
 
         $tool = new FileReferenceRemoveTool($dataHandlerService);
         $result = $tool->execute('201, 202, 203');
@@ -50,7 +47,7 @@ final class FileReferenceRemoveToolTest extends TestCase
     public function testExecuteReturnsErrorForEmptyUids(): void
     {
         $dataHandlerService = $this->createMock(DataHandlerService::class);
-        $dataHandlerService->expects(self::never())->method('deleteRecord');
+        $dataHandlerService->expects(self::never())->method('deleteRecords');
 
         $tool = new FileReferenceRemoveTool($dataHandlerService);
 
@@ -64,8 +61,8 @@ final class FileReferenceRemoveToolTest extends TestCase
     {
         $dataHandlerService = $this->createMock(DataHandlerService::class);
         $dataHandlerService->expects(self::once())
-            ->method('deleteRecord')
-            ->with('sys_file_reference', 42);
+            ->method('deleteRecords')
+            ->with('sys_file_reference', [42]);
 
         $tool = new FileReferenceRemoveTool($dataHandlerService);
         $result = $tool->execute('0, 42, -1');
@@ -78,7 +75,7 @@ final class FileReferenceRemoveToolTest extends TestCase
     public function testExecuteThrowsExceptionOnError(): void
     {
         $dataHandlerService = $this->createStub(DataHandlerService::class);
-        $dataHandlerService->method('deleteRecord')
+        $dataHandlerService->method('deleteRecords')
             ->willThrowException(new \RuntimeException('DataHandler error'));
 
         $tool = new FileReferenceRemoveTool($dataHandlerService);

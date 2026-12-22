@@ -452,12 +452,14 @@ final class RedirectToolRegistrarTest extends TestCase
 
     public function testDeleteToolCallsDataHandler(): void
     {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('findByUid')->willReturn(['uid' => 1]);
         $dataHandlerService = $this->createMock(DataHandlerService::class);
         $dataHandlerService->expects(self::once())
             ->method('deleteRecord')
             ->with('sys_redirect', 1);
 
-        $closure = $this->getRegisteredClosure($this->createStub(RecordService::class), $dataHandlerService, 'delete');
+        $closure = $this->getRegisteredClosure($recordService, $dataHandlerService, 'delete');
         $result = $closure(1);
 
         self::assertInstanceOf(RecordDeletedResult::class, $result);
@@ -466,10 +468,12 @@ final class RedirectToolRegistrarTest extends TestCase
 
     public function testDeleteToolThrowsOnError(): void
     {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('findByUid')->willReturn(['uid' => 1]);
         $dataHandlerService = $this->createStub(DataHandlerService::class);
         $dataHandlerService->method('deleteRecord')->willThrowException(new \RuntimeException('DB error'));
 
-        $closure = $this->getRegisteredClosure($this->createStub(RecordService::class), $dataHandlerService, 'delete');
+        $closure = $this->getRegisteredClosure($recordService, $dataHandlerService, 'delete');
 
         $this->expectException(ToolCallException::class);
         $closure(1);

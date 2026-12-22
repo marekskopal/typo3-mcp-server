@@ -507,6 +507,8 @@ final class DynamicToolRegistrarTest extends TestCase
 
     public function testDeleteToolCallsDataHandlerService(): void
     {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('findByUid')->willReturn(['uid' => 1]);
         $dataHandlerService = $this->createMock(DataHandlerService::class);
         $dataHandlerService->method('normalizeFields')->willReturnArgument(1);
         $dataHandlerService->expects(self::once())
@@ -514,7 +516,7 @@ final class DynamicToolRegistrarTest extends TestCase
             ->with(self::TABLE, 5);
 
         $closure = $this->getRegisteredClosure(
-            $this->createStub(RecordService::class),
+            $recordService,
             $dataHandlerService,
             'delete',
         );
@@ -526,12 +528,14 @@ final class DynamicToolRegistrarTest extends TestCase
 
     public function testDeleteToolThrowsToolCallExceptionOnError(): void
     {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('findByUid')->willReturn(['uid' => 1]);
         $dataHandlerService = $this->createStub(DataHandlerService::class);
         $dataHandlerService->method('deleteRecord')
             ->willThrowException(new \RuntimeException('Delete failed'));
 
         $closure = $this->getRegisteredClosure(
-            $this->createStub(RecordService::class),
+            $recordService,
             $dataHandlerService,
             'delete',
         );

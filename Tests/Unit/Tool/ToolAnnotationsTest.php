@@ -132,13 +132,6 @@ final class ToolAnnotationsTest extends TestCase
             'destructiveHint: ' . $name,
         );
         self::assertNotNull($annotations->idempotentHint, 'idempotentHint missing: ' . $name);
-
-        // In a workspace, DataHandler::deleteAction() discards an existing delete placeholder, so
-        // deleting a record twice brings it back. A client must not retry these blindly.
-        $isFileSystemDelete = in_array($name, ['file_delete', 'directory_delete'], true);
-        if (preg_match('/_delete(_batch)?$/', $name) === 1 && !$isFileSystemDelete || $name === 'file_reference_remove') {
-            self::assertFalse($annotations->idempotentHint, 'A record delete is not idempotent: ' . $name);
-        }
     }
 
     /** @return array<string, ToolAnnotations|null> */

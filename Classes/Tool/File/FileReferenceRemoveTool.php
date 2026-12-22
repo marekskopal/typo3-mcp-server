@@ -20,7 +20,7 @@ readonly class FileReferenceRemoveTool
         name: 'file_reference_remove',
         description: 'Remove file references by their UIDs (from file_reference_list results).'
             . ' This detaches files from the record but does not delete the underlying files.',
-        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false),
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false),
     )]
     public function execute(string $referenceUids): FileReferenceRemovedResult
     {
@@ -33,9 +33,7 @@ readonly class FileReferenceRemoveTool
             throw new ToolCallException('No valid reference UIDs provided');
         }
 
-        foreach ($parsedUids as $referenceUid) {
-            $this->dataHandlerService->deleteRecord('sys_file_reference', $referenceUid);
-        }
+        $this->dataHandlerService->deleteRecords('sys_file_reference', $parsedUids);
 
         return new FileReferenceRemovedResult(count($parsedUids), $parsedUids);
     }

@@ -8,14 +8,18 @@ use MarekSkopal\MsMcpServer\DataHandling\LocalizationFieldOverrideHook;
 use MarekSkopal\MsMcpServer\Service\DataHandlerService;
 use MarekSkopal\MsMcpServer\Service\MmFieldNormalizer;
 use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
+use MarekSkopal\MsMcpServer\Service\WorkspaceContextService;
 use Mcp\Exception\ToolCallException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
+use TYPO3\CMS\Core\Database\Connection;
+use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\DataHandling\DataHandler;
 use TYPO3\CMS\Core\Site\SiteFinder;
 use TYPO3\CMS\Core\Utility\GeneralUtility;
+use TYPO3\CMS\Core\Versioning\VersionState;
 
 #[CoversClass(DataHandlerService::class)]
 final class DataHandlerServiceTest extends TestCase
@@ -234,6 +238,136 @@ final class DataHandlerServiceTest extends TestCase
         self::assertFalse($hook->release('pages', 12, 1));
     }
 
+    public function testDeletingARecordAlreadyDeletedInTheWorkspaceIsRefusedWithoutTouchingIt(): void
+    {
+        // DataHandler would discard the delete placeholder, i.e. restore the record (TMS-77).
+        GeneralUtility::addInstance(DataHandler::class, $this->neverStartedDataHandler());
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('tt_content:42 is already deleted in the current workspace');
+
+        $this->createService(workspaceContext: $this->workspace([42 => VersionState::DELETE_PLACEHOLDER]))->deleteRecord('tt_content', 42);
+    }
+
+    public function testDeletingARecordMovedInTheWorkspaceUndoesTheMoveFirst(): void
+    {
+        $this->expectTransaction();
+        $this->expectDeleteOf(42);
+        $this->expectDeleteOf(42);
+
+        $this->createService(workspaceContext: $this->workspace([42 => VersionState::MOVE_POINTER]))->deleteRecord('tt_content', 42);
+    }
+
+    public function testARefusedDeleteOfAMovedRecordFailsInsideTheTransaction(): void
+    {
+        // transactional() rolls back on an exception, which is what keeps the move and the edits.
+        $this->expectTransaction();
+        $this->expectDeleteOf(42);
+        $refusing = $this->createStub(DataHandler::class);
+        $refusing->errorLog = ['no permission'];
+        GeneralUtility::addInstance(DataHandler::class, $refusing);
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('deleting tt_content:42: no permission');
+
+        $this->createService(workspaceContext: $this->workspace([42 => VersionState::MOVE_POINTER]))->deleteRecord('tt_content', 42);
+    }
+
+    public function testDeletingAMovedRecordByItsVersionUidDeletesTheLiveRecord(): void
+    {
+        $this->expectTransaction();
+        $this->expectDeleteOf(42);
+        $this->expectDeleteOf(42);
+
+        $this->createService(workspaceContext: $this->workspace([42 => VersionState::MOVE_POINTER], liveUids: [99 => 42]))
+            ->deleteRecord('tt_content', 99);
+    }
+
+    public function testDeletingAWorkspaceVersionUidIsRefused(): void
+    {
+        GeneralUtility::addInstance(DataHandler::class, $this->neverStartedDataHandler());
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('workspace_discard');
+
+        $this->createService(workspaceContext: $this->workspace([], liveUids: [99 => null]))->deleteRecord('tt_content', 99);
+    }
+
+    public function testBatchDeleteInAWorkspaceSkipsDeletedRecordsAndAttemptsAllBeforeFailing(): void
+    {
+        $this->expectDeleteOf(1);
+        foreach (['first refusal', 'second refusal'] as $message) {
+            $refusing = $this->createStub(DataHandler::class);
+            $refusing->errorLog = [$message];
+            GeneralUtility::addInstance(DataHandler::class, $refusing);
+        }
+        $this->expectDeleteOf(5);
+
+        try {
+            $this->createService(workspaceContext: $this->workspace([2 => VersionState::DELETE_PLACEHOLDER]))
+                ->deleteRecords('tt_content', [1, 2, 3, 4, 5]);
+            self::fail('Expected a ToolCallException');
+        } catch (ToolCallException $e) {
+            self::assertStringContainsString('tt_content:3: first refusal', $e->getMessage());
+            self::assertStringContainsString('tt_content:4: second refusal', $e->getMessage());
+        }
+    }
+
+    public function testBatchDeleteInLiveStaysOneCommandMap(): void
+    {
+        $dataHandler = $this->createMock(DataHandler::class);
+        $dataHandler->expects(self::once())->method('start')
+            ->with([], ['tt_content' => [1 => ['delete' => 1], 2 => ['delete' => 1]]]);
+        GeneralUtility::addInstance(DataHandler::class, $dataHandler);
+
+        $this->createService()->deleteRecords('tt_content', [1, 2]);
+    }
+
+    private function expectTransaction(): void
+    {
+        $connection = $this->createMock(Connection::class);
+        $connection->expects(self::once())->method('transactional')
+            ->willReturnCallback(static fn (\Closure $callback): mixed => $callback($connection));
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getConnectionForTable')->willReturn($connection);
+        GeneralUtility::addInstance(ConnectionPool::class, $connectionPool);
+    }
+
+    private function expectDeleteOf(int $uid): void
+    {
+        $dataHandler = $this->createMock(DataHandler::class);
+        $dataHandler->expects(self::once())->method('start')->with([], ['tt_content' => [$uid => ['delete' => 1]]]);
+        $dataHandler->expects(self::once())->method('process_cmdmap');
+        GeneralUtility::addInstance(DataHandler::class, $dataHandler);
+    }
+
+    private function neverStartedDataHandler(): DataHandler
+    {
+        $dataHandler = $this->createMock(DataHandler::class);
+        $dataHandler->expects(self::never())->method('start');
+
+        return $dataHandler;
+    }
+
+    /**
+     * @param array<int, VersionState> $states
+     * @param array<int, int|null> $liveUids what resolveLiveUid() answers for uids other than their own
+     */
+    private function workspace(array $states, array $liveUids = []): WorkspaceContextService
+    {
+        $workspace = $this->createStub(WorkspaceContextService::class);
+        $workspace->method('isLive')->willReturn(false);
+        $workspace->method('isTableWorkspaceAware')->willReturn(true);
+        $workspace->method('resolveLiveUid')->willReturnCallback(
+            static fn (string $table, int $uid): ?int => array_key_exists($uid, $liveUids) ? $liveUids[$uid] : $uid,
+        );
+        $workspace->method('findVersionState')->willReturnCallback(
+            static fn (string $table, int $uid): ?VersionState => $states[$uid] ?? null,
+        );
+
+        return $workspace;
+    }
+
     private function setUpPagesTca(): void
     {
         $GLOBALS['TCA']['pages'] = [
@@ -242,7 +376,7 @@ final class DataHandlerServiceTest extends TestCase
         ];
     }
 
-    private function createService(?LoggerInterface $logger = null, ?LocalizationFieldOverrideHook $hook = null): DataHandlerService
+    private function createService(?LoggerInterface $logger = null, ?LocalizationFieldOverrideHook $hook = null, ?WorkspaceContextService $workspaceContext = null): DataHandlerService
     {
         return new DataHandlerService(
             $this->createStub(SiteFinder::class),
@@ -250,6 +384,7 @@ final class DataHandlerServiceTest extends TestCase
             $logger ?? new NullLogger(),
             new TcaSchemaService(),
             $hook ?? new LocalizationFieldOverrideHook(),
+            workspaceContext: $workspaceContext ?? new WorkspaceContextService(),
         );
     }
 }
