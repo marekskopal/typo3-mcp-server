@@ -3,7 +3,10 @@ includes:
 
 parameters:
     level: max
-    phpVersion: 80300
+    # The supported range, so code is checked against every PHP version and not just the minimum
+    phpVersion:
+        min: 80300
+        max: 80599
     parallel:
         processTimeout: 300.0
     paths:
