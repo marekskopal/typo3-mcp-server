@@ -664,7 +664,7 @@ readonly class RecordService
     }
 
     /**
-     * Find all translations of a record.
+     * Find all translations of a record, as the current workspace shows them and under their live uids.
      *
      * @return list<array{uid: int, sys_language_uid: int}>
      */
@@ -672,26 +672,47 @@ readonly class RecordService
     {
         $this->assertReadAccess($table);
 
+        $fields = ['uid', $languageField];
+        $overlayApplies = $this->overlayApplies($table);
+        if ($overlayApplies) {
+            // A moved record is listed under the uid of its version, its translations point to the live one.
+            $uid = $this->workspaceContext->resolveLiveUid($table, $uid) ?? $uid;
+            $fields[] = 't3ver_oid';
+        }
+
         $queryBuilder = $this->connectionPool->getQueryBuilderForTable($table);
         $queryBuilder->getRestrictions()->removeAll();
         $this->workspaceContext->applyRestriction($queryBuilder, $table);
 
+        // The language field is not aliased: the overlay selects the keys of a row as columns.
         $queryBuilder
-            ->select('uid', $languageField . ' AS sys_language_uid')
+            ->select(...$fields)
             ->from($table)
             ->where($queryBuilder->expr()->eq($transOrigPointerField, $queryBuilder->createNamedParameter($uid, ParameterType::INTEGER)))
             ->orderBy($languageField, 'ASC');
         $this->applyPageReadConstraint($queryBuilder, $table);
 
-        /** @var list<array{uid: int|string, sys_language_uid: int|string}> $rows */
+        /** @var list<array<string, int|string>> $rows */
         $rows = $queryBuilder
             ->executeQuery()
             ->fetchAllAssociative();
 
+        if ($overlayApplies) {
+            // A moved translation comes back twice, as the live record and as its version.
+            $uids = array_map(static fn (array $row): int => (int) $row['uid'], $rows);
+            $rows = array_values(array_filter(
+                $rows,
+                static fn (array $row): bool => !in_array((int) $row['t3ver_oid'], $uids, true),
+            ));
+
+            /** @var list<array<string, int|string>> $rows */
+            $rows = $this->workspaceContext->overlayMany($table, $rows);
+        }
+
         return array_map(
             static fn (array $row): array => [
                 'uid' => (int) $row['uid'],
-                'sys_language_uid' => (int) $row['sys_language_uid'],
+                'sys_language_uid' => (int) $row[$languageField],
             ],
             $rows,
         );

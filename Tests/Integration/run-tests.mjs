@@ -1007,6 +1007,8 @@ class IntegrationTestRunner {
 
             await this.callTool('workspace_switch', { workspaceId: workspace.uid });
 
+            await this.testWorkspaceTranslationLists(workspace.uid, source, target, createContentInLive);
+
             await this.callTool('content_delete', { uid: twice });
             const twiceError = await refusal('content_delete', { uid: twice });
             this.check('workspace delete: a second delete does not restore the record',
@@ -1096,6 +1098,72 @@ class IntegrationTestRunner {
                 await this.callToolSafe('pages_delete', { uid });
             }
         }
+    }
+
+    // The translation list of the get tools has to show what the current workspace shows.
+    async testWorkspaceTranslationLists(workspaceId, source, target, createContentInLive) {
+        const translate = async (table, uid) =>
+            (await this.callTool('record_translate', { table, uid, targetLanguageId: 1 })).uid;
+        const translationsOf = async (tool, uid) =>
+            ((await this.callTool(tool, { uid })).translations ?? []).map(t => `${t.uid}:${t.sys_language_uid}`).join(',');
+        const inLive = async (callback) => {
+            await this.callTool('workspace_switch', { workspaceId: 0 });
+            const result = await callback();
+            await this.callTool('workspace_switch', { workspaceId });
+            return result;
+        };
+        const expect = (label, actual, expected) =>
+            this.check(`workspace translations: ${label}`, actual === expected, `expected "${expected}", got "${actual}"`);
+
+        const deleted = await createContentInLive('translation deleted in ws');
+        const moved = await createContentInLive('translation moved in ws');
+        const [deletedTranslation, movedTranslation] = await inLive(async () =>
+            [await translate('tt_content', deleted), await translate('tt_content', moved)]);
+
+        expect('an unchanged translation is listed', await translationsOf('content_get', deleted), `${deletedTranslation}:1`);
+
+        await this.callTool('content_update', { uid: deletedTranslation, fields: JSON.stringify({ header: 'edited in ws' }) });
+        expect('an edited translation keeps its live uid', await translationsOf('content_get', deleted), `${deletedTranslation}:1`);
+
+        await this.callTool('content_delete', { uid: deletedTranslation });
+        expect('content_get omits a translation deleted in the workspace', await translationsOf('content_get', deleted), '');
+
+        // Another record: TYPO3 v13 refuses to translate again what was deleted in the workspace only.
+        const untranslated = await createContentInLive('translated in ws');
+        const fresh = await translate('tt_content', untranslated);
+        expect('a translation created in the workspace is listed', await translationsOf('content_get', untranslated), `${fresh}:1`);
+
+        const stays = await createContentInLive('only the translation moves');
+        const movedAlone = await inLive(() => translate('tt_content', stays));
+        await this.callTool('content_move', { uid: movedAlone, targetPid: target });
+        expect('a translation moved on its own is listed once', await translationsOf('content_get', stays), `${movedAlone}:1`);
+
+        await this.callTool('content_move', { uid: moved, targetPid: target });
+        expect('a moved translation is listed once', await translationsOf('content_get', moved), `${movedTranslation}:1`);
+        const versionUid = (await this.callTool('content_list', { pid: target, limit: 100 })).records
+            .find(r => r.header === 'translation moved in ws')?.uid;
+        expect('the uid the list returns for a moved record finds its translation',
+            await translationsOf('content_get', versionUid), `${movedTranslation}:1`);
+
+        const page = (await this.callTool('pages_create', {
+            pid: source, fields: JSON.stringify({ title: 'WS translated page', doktype: 1, hidden: 0 }),
+        })).uid;
+        const pageTranslation = await translate('pages', page);
+        expect('pages_get lists a page translation', await translationsOf('pages_get', page), `${pageTranslation}:1`);
+
+        // Its translation in live, so that deleting it leaves a delete placeholder.
+        const livePageTranslation = (await this.callTool('pages_get', { uid: source })).translations[0].uid;
+        await this.callTool('pages_delete', { uid: livePageTranslation });
+        expect('pages_get omits a translation deleted in the workspace', await translationsOf('pages_get', source), '');
+        const changes = await this.callTool('workspace_changes_list', { table: 'pages', limit: 500 });
+        const placeholder = changes.tables.pages.find(c => c.liveUid === livePageTranslation);
+        if (placeholder) {
+            await this.callTool('workspace_discard', { table: 'pages', workspaceVersionUid: placeholder.uid });
+        }
+        expect('discarding the deletion lists the translation again',
+            await translationsOf('pages_get', source), `${livePageTranslation}:1`);
+        expect('the live workspace still lists the deleted translation',
+            await inLive(() => translationsOf('content_get', deleted)), `${deletedTranslation}:1`);
     }
 
     async testWorkspaceOperations(pageUid) {
