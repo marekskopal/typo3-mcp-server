@@ -9,6 +9,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Added
 - Every tool now carries MCP annotations, including the generated table tools and the redirect, scheduler, TypoScript and workspace tools, so a client can tell reads from writes without parsing descriptions, e.g. to ask for confirmation only where it matters. Reads set `readOnlyHint`. Writes set `destructiveHint` (true when existing content is overwritten, moved or removed; false for create, copy, upload and translate, and for clearing caches, switching the workspace and setting a stage) and `idempotentHint`. Only `file_upload_from_url` is marked `openWorldHint`. These are hints for the client; permission checks are unchanged.
 
+### Changed
+- CI now also tests PHP 8.5, with both TYPO3 v13 and v14: PHPStan, the unit tests and the integration suite. The unit tests now also cover PHP 8.3 with TYPO3 v14, and PHPStan checks the code against the whole PHP 8.3 to 8.5 range.
+
 ### Fixed
 - **Deleting in a workspace no longer undoes earlier changes while reporting success.** TYPO3's DataHandler discards a record's workspace version instead of deleting the record when that version is a delete placeholder or a move, so deleting a record twice restored it, and deleting a moved record only moved it back. All delete tools now refuse a record that is already deleted in the workspace, and delete a moved one. A batch with a record and its own translation deletes both; before, the translation came back. If TYPO3 refuses to delete a moved record, its move and edits are kept.
 - The single delete tools refuse a uid that does not exist or that the user may not read, in the live workspace too. Before, a missing uid was reported as deleted.

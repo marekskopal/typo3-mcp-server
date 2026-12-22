@@ -16,7 +16,11 @@ jobs:
         include:
           - php: '8.3'
             typo3: '^13.4.40'
+          - php: '8.5'
+            typo3: '^13.4.40'
           - php: '8.4'
+            typo3: '^14.3.12'
+          - php: '8.5'
             typo3: '^14.3.12'
 
     timeout-minutes: 15
