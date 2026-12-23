@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Security
+- MCP access follows `[BE][adminOnly]` and `backend:lock`. An editor's token kept working while the backend was restricted to administrators or locked for maintenance. Over HTTP a user who is kept out now gets `403`, and `503` while the backend is locked, on `/mcp` and on the consent screen, so an open backend session can no longer be used to authorize a new client either. Existing tokens stay valid. The stdio transport is unchanged: TYPO3 already refuses every CLI command while `adminOnly` is `1` or `-1`.
+
 ## [1.7.1] - 2026-12-23
 
 ### Security

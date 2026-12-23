@@ -47,6 +47,16 @@ parameters:
         -
             identifier: method.internalClass
             message: '#BackendLayoutView#'
+        # Core offers no public way to ask whether `backend:lock` is in effect.
+        -
+            identifier: parameter.internalClass
+            path: Classes/Authentication/BackendAccessGuard.php
+        -
+            identifier: property.internalClass
+            path: Classes/Authentication/BackendAccessGuard.php
+        -
+            identifier: method.internalClass
+            path: Classes/Authentication/BackendAccessGuard.php
         # Compiling TypoScript outside a frontend request has no non-internal API: SysTemplateRepository,
         # FrontendTypoScriptFactory, FrontendTypoScript and the AST nodes are all marked @internal. Core's own
         # non-frontend caller, Extbase's BackendConfigurationManager, depends on exactly this surface, so the
