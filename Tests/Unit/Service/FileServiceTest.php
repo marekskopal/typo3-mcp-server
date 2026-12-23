@@ -7,8 +7,8 @@ namespace MarekSkopal\MsMcpServer\Tests\Unit\Service;
 use Doctrine\DBAL\Result;
 use MarekSkopal\MsMcpServer\Service\FileService;
 use MarekSkopal\MsMcpServer\Service\StoragePermissionService;
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
 use TYPO3\CMS\Core\Database\ConnectionPool;
@@ -149,6 +149,58 @@ final class FileServiceTest extends TestCase
         $this->expectExceptionCode(1712002001);
 
         $service->getFileInfo(1, '/nonexistent.txt');
+    }
+
+    /** Core would index the file on the way, so an unreadable path must not get as far as the lookup. */
+    #[DataProvider('unreadableFileProvider')]
+    public function testFileOperationsDoNotLookUpUnreadableFile(bool $mayReadFiles, bool $withinMount, \Closure $operation): void
+    {
+        $storage = $this->createMock(ResourceStorage::class);
+        $storage->method('getEvaluatePermissions')->willReturn(true);
+        $storage->method('checkUserActionPermission')->willReturn($mayReadFiles);
+        $storage->method('isWithinFileMountBoundaries')->willReturn($withinMount);
+        $storage->expects(self::never())->method('getFileByIdentifier');
+
+        $storageRepository = $this->createStub(StorageRepository::class);
+        $storageRepository->method('findByUid')->willReturn($storage);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('File not found: /outside/file.txt');
+
+        $operation($this->createService($storageRepository));
+    }
+
+    /** @return iterable<string, array{bool, bool, \Closure(FileService): mixed}> */
+    public static function unreadableFileProvider(): iterable
+    {
+        $getInfo = static fn (FileService $service): array => $service->getFileInfo(1, '/outside/file.txt');
+
+        yield 'info, outside the mounts' => [true, false, $getInfo];
+        yield 'info, no permission to read files' => [false, true, $getInfo];
+        yield 'copy' => [true, false, static fn (FileService $service) => $service->copyFile(1, '/outside/file.txt', '/')];
+        yield 'move' => [true, false, static fn (FileService $service) => $service->moveFile(1, '/outside/file.txt', '/')];
+        yield 'rename' => [true, false, static fn (FileService $service) => $service->renameFile(1, '/outside/file.txt', 'a.txt')];
+        yield 'delete' => [true, false, static fn (FileService $service) => $service->deleteFile(1, '/outside/file.txt')];
+    }
+
+    public function testGetFileInfoChecksTheRequestedPathAgainstTheMounts(): void
+    {
+        $file = $this->createStub(File::class);
+        $file->method('getName')->willReturn('file.txt');
+
+        $storage = $this->createMock(ResourceStorage::class);
+        $storage->method('getEvaluatePermissions')->willReturn(true);
+        $storage->method('checkUserActionPermission')->willReturn(true);
+        $storage->expects(self::once())
+            ->method('isWithinFileMountBoundaries')
+            ->with(self::callback(static fn (Folder $subject): bool => $subject->getIdentifier() === '/mount/file.txt'))
+            ->willReturn(true);
+        $storage->method('getFileByIdentifier')->willReturn($file);
+
+        $storageRepository = $this->createStub(StorageRepository::class);
+        $storageRepository->method('findByUid')->willReturn($storage);
+
+        self::assertSame('file.txt', $this->createService($storageRepository)->getFileInfo(1, '/mount/file.txt')['name']);
     }
 
     public function testUploadFileCreatesFileWithContent(): void

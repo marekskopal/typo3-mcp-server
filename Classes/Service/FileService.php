@@ -132,11 +132,7 @@ readonly class FileService
     public function getFileInfo(int $storageUid, string $fileIdentifier): array
     {
         $storage = $this->getStorage($storageUid);
-        $file = $storage->getFileByIdentifier($fileIdentifier);
-
-        if (!$file instanceof File) {
-            throw new \RuntimeException('File not found: ' . $fileIdentifier, 1712002001);
-        }
+        $file = $this->getFile($storage, $fileIdentifier, 1712002001);
 
         return [
             'uid' => $file->getUid(),
@@ -409,11 +405,7 @@ readonly class FileService
     public function copyFile(int $storageUid, string $fileIdentifier, string $targetDirectoryPath): void
     {
         $storage = $this->getStorage($storageUid);
-        $file = $storage->getFileByIdentifier($fileIdentifier);
-
-        if (!$file instanceof File) {
-            throw new \RuntimeException('File not found: ' . $fileIdentifier, 1712002007);
-        }
+        $file = $this->getFile($storage, $fileIdentifier, 1712002007);
 
         $targetFolder = $storage->getFolder($targetDirectoryPath);
         $storage->copyFile($file, $targetFolder);
@@ -422,11 +414,7 @@ readonly class FileService
     public function moveFile(int $storageUid, string $fileIdentifier, string $targetDirectoryPath): void
     {
         $storage = $this->getStorage($storageUid);
-        $file = $storage->getFileByIdentifier($fileIdentifier);
-
-        if (!$file instanceof File) {
-            throw new \RuntimeException('File not found: ' . $fileIdentifier, 1712002005);
-        }
+        $file = $this->getFile($storage, $fileIdentifier, 1712002005);
 
         $targetFolder = $storage->getFolder($targetDirectoryPath);
         $storage->moveFile($file, $targetFolder);
@@ -435,11 +423,7 @@ readonly class FileService
     public function renameFile(int $storageUid, string $fileIdentifier, string $newName): void
     {
         $storage = $this->getStorage($storageUid);
-        $file = $storage->getFileByIdentifier($fileIdentifier);
-
-        if (!$file instanceof File) {
-            throw new \RuntimeException('File not found: ' . $fileIdentifier, 1712002006);
-        }
+        $file = $this->getFile($storage, $fileIdentifier, 1712002006);
 
         $storage->renameFile($file, $newName);
     }
@@ -447,11 +431,7 @@ readonly class FileService
     public function deleteFile(int $storageUid, string $fileIdentifier): void
     {
         $storage = $this->getStorage($storageUid);
-        $file = $storage->getFileByIdentifier($fileIdentifier);
-
-        if (!$file instanceof File) {
-            throw new \RuntimeException('File not found: ' . $fileIdentifier, 1712002004);
-        }
+        $file = $this->getFile($storage, $fileIdentifier, 1712002004);
 
         $storage->deleteFile($file);
     }
@@ -578,6 +558,28 @@ readonly class FileService
             'files' => $files,
             'total' => (int) $totalResult,
         ];
+    }
+
+    /**
+     * The file, or the same "not found" for a missing one and one the user may not read.
+     *
+     * `ResourceStorage::getFileByIdentifier()` checks no permission and adds a file it does not know yet
+     * to the index, so the user's rights are checked on the bare path before it is called.
+     */
+    private function getFile(ResourceStorage $storage, string $fileIdentifier, int $notFoundCode): File
+    {
+        $readable = !$storage->getEvaluatePermissions() || (
+            $storage->checkUserActionPermission('read', 'File')
+            // Only the identifier is looked at, so this does not depend on a folder existing at that path.
+            && $storage->isWithinFileMountBoundaries(new Folder($storage, $fileIdentifier, ''))
+        );
+
+        $file = $readable ? $storage->getFileByIdentifier($fileIdentifier) : null;
+        if (!$file instanceof File) {
+            throw new \RuntimeException('File not found: ' . $fileIdentifier, $notFoundCode);
+        }
+
+        return $file;
     }
 
     private function getStorage(int $storageUid): ResourceStorage
