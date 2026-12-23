@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-23
+
 ### Security
 - Minimum TYPO3 version raised from 13.4.40 / 14.3.12 to 13.4.42 / 14.3.14. Older releases are affected by the TYPO3 security advisories of 2026-12-15 (TYPO3-CORE-SA-2026-037 to -040 and -042, e.g. CVE-2026-149849). The v14 minimum is enforced by Composer only; `ext_emconf.php` can declare just one version range, so check the version yourself in a classic-mode installation.
 - `file_upload_from_url` no longer reaches internal addresses through a percent-encoded host. The host was checked as written, but cURL decodes it before connecting, so on systems whose resolver accepts such names (Alpine Linux, for example) a user allowed to add files could make the server fetch from an internal address. Only plainly spelled host names are accepted now, for redirects as well; write an international domain name in its `xn--` form.
