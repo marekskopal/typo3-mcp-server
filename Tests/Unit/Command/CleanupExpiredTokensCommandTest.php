@@ -16,6 +16,7 @@ use TYPO3\CMS\Core\Core\ApplicationContext;
 use TYPO3\CMS\Core\Core\Environment;
 use TYPO3\CMS\Core\Database\Connection;
 use TYPO3\CMS\Core\Database\ConnectionPool;
+use TYPO3\CMS\Core\Database\Query\Expression\CompositeExpression;
 use TYPO3\CMS\Core\Database\Query\Expression\ExpressionBuilder;
 use TYPO3\CMS\Core\Database\Query\QueryBuilder;
 use TYPO3\CMS\Core\Database\Query\Restriction\QueryRestrictionContainerInterface;
@@ -91,6 +92,63 @@ final class CleanupExpiredTokensCommandTest extends TestCase
         self::assertStringContainsString('5 unused OAuth clients', $outputText);
         self::assertStringContainsString('7 stale MCP sessions', $outputText);
         self::assertStringContainsString('3 expired rate limit entries', $outputText);
+    }
+
+    /** The row of a rotated token is what lets a refresh recognise that the token is used a second time. */
+    public function testRevokedAuthorizationsAreKeptUntilTheirFamilyExpires(): void
+    {
+        $expressionBuilder = $this->createStub(ExpressionBuilder::class);
+        foreach (['eq' => '=', 'neq' => '!=', 'lt' => '<', 'gt' => '>'] as $method => $operator) {
+            $expressionBuilder->method($method)->willReturnCallback(
+                static fn (string $field, string $value): string => $field . ' ' . $operator . ' ' . $value,
+            );
+        }
+        $expressionBuilder->method('and')->willReturnCallback(
+            static fn (string|CompositeExpression ...$parts): CompositeExpression => CompositeExpression::and(...$parts),
+        );
+        $expressionBuilder->method('or')->willReturnCallback(
+            static fn (string|CompositeExpression ...$parts): CompositeExpression => CompositeExpression::or(...$parts),
+        );
+
+        $conditions = [];
+        $queryBuilder = $this->createStub(QueryBuilder::class);
+        $queryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
+        $queryBuilder->method('delete')->willReturn($queryBuilder);
+        $queryBuilder->method('select')->willReturn($queryBuilder);
+        $queryBuilder->method('from')->willReturn($queryBuilder);
+        $queryBuilder->method('where')->willReturnCallback(
+            static function (string|CompositeExpression ...$parts) use ($queryBuilder, &$conditions): QueryBuilder {
+                $conditions[] = implode(' AND ', array_map(strval(...), $parts));
+
+                return $queryBuilder;
+            },
+        );
+        $queryBuilder->method('expr')->willReturn($expressionBuilder);
+        $queryBuilder->method('createNamedParameter')->willReturnCallback(
+            static fn (int|string $value): string => is_int($value) && $value > 1 ? 'now' : "'" . $value . "'",
+        );
+
+        $connection = $this->createStub(Connection::class);
+        $connection->method('createQueryBuilder')->willReturn($queryBuilder);
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getConnectionForTable')->willReturn($connection);
+
+        (new CleanupExpiredTokensCommand(
+            $connectionPool,
+            $this->createStub(RateLimitService::class),
+            $this->createStub(McpSessionRepository::class),
+            $this->createStub(ExtensionConfiguration::class),
+        ))->run(new ArrayInput([]), new BufferedOutput());
+
+        $authorizations = str_replace(['(', ')'], '', $conditions[0] ?? '');
+        self::assertStringContainsString(
+            "revoked = '1' AND family_expires < now AND family_expires > '0' OR refresh_token_expires < now",
+            $authorizations,
+        );
+        self::assertStringContainsString(
+            "revoked = '0' AND refresh_token_expires > '0' AND refresh_token_expires < now",
+            $authorizations,
+        );
     }
 
     public function testClientPurgeOnlyTargetsDynamicallyRegisteredClients(): void
