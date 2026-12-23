@@ -1819,6 +1819,29 @@ class IntegrationTestRunner {
             `search leaked files outside the mount: ${identifiers.filter(i => !i.startsWith('/user_upload/')).join(', ')}`,
         );
 
+        // file_get_info answers for one path, so it needs the same confinement, and a refusal must not
+        // tell an existing file from a missing one.
+        const inMountInfo = await this.testTool('file_get_info', { fileIdentifier: '/user_upload/reachable.txt', storageUid: 1 });
+        this.check(
+            'file_get_info inside the filemount',
+            inMountInfo?.identifier === '/user_upload/reachable.txt',
+            `got ${JSON.stringify(inMountInfo)}`,
+        );
+        const infoRefusal = async (fileIdentifier) => {
+            try {
+                return `answered: ${JSON.stringify(await this.callTool('file_get_info', { fileIdentifier, storageUid: 1 }))}`;
+            } catch (e) {
+                return `refused: ${e.message}`;
+            }
+        };
+        const outsideInfo = await infoRefusal('/outside-mount/unreachable.txt');
+        const missingInfo = await infoRefusal('/outside-mount/does-not-exist.txt');
+        this.check(
+            'file_get_info outside the filemount refused like a missing file',
+            outsideInfo.startsWith('refused') && outsideInfo === missingInfo,
+            `existing: ${outsideInfo} / missing: ${missingInfo}`,
+        );
+
         section('Editor: table grants still enforced');
         // No tables_select for be_users — must be refused with a tool error, never a result.
         let beUsersDenied = false;

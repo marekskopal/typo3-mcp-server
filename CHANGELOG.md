@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Security
+- `file_get_info` keeps a non-admin inside their file mounts. It returned the metadata and public URL of any file in a storage the user had access to, and added a file TYPO3 did not know yet to its index. A file outside the mounts is now answered like a missing one. `file_copy`, `file_move`, `file_rename` and `file_delete` already refused such files, but only after looking them up; they now check first as well.
+
 ## [1.7.0] - 2026-12-22
 
 ### Added
