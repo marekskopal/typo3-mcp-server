@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MarekSkopal\MsMcpServer\Middleware;
 
+use MarekSkopal\MsMcpServer\Authentication\BackendAccessDeniedException;
+use MarekSkopal\MsMcpServer\Authentication\BackendAccessGuard;
 use MarekSkopal\MsMcpServer\Authentication\BackendUserBootstrap;
 use MarekSkopal\MsMcpServer\OAuth\AuthorizationService;
 use MarekSkopal\MsMcpServer\Server\McpServerFactory;
@@ -25,6 +27,7 @@ readonly class McpServerMiddleware implements MiddlewareInterface
     public function __construct(
         private AuthorizationService $authorizationService,
         private BackendUserBootstrap $backendUserBootstrap,
+        private BackendAccessGuard $backendAccessGuard,
         private McpServerFactory $mcpServerFactory,
         private McpPathProvider $pathProvider,
         private ResponseFactoryInterface $responseFactory,
@@ -50,16 +53,23 @@ readonly class McpServerMiddleware implements MiddlewareInterface
 
         try {
             $beUserUid = $this->authorizationService->validateAccessToken($token);
-            $this->backendUserBootstrap->bootstrap($beUserUid);
+            $backendUser = $this->backendUserBootstrap->bootstrap($beUserUid);
         } catch (\RuntimeException) {
             return $this->withCorsHeaders($this->createUnauthorizedResponse($request, 'Authentication failed'));
+        }
+
+        // Not a 401: the token stays valid, and authorizing again would not let the user in either.
+        try {
+            $this->backendAccessGuard->assertHttpAccess($backendUser);
+        } catch (BackendAccessDeniedException $e) {
+            return $this->withCorsHeaders($this->createErrorResponse($e->httpStatus, $e->getMessage()));
         }
 
         // The SDK calls Uuid::fromString() on this header with no guard; an invalid value would
         // throw out of the middleware as an uncaught 500. Reject it with a clean 400 instead.
         $sessionId = $request->getHeaderLine('Mcp-Session-Id');
         if ($sessionId !== '' && !Uuid::isValid($sessionId)) {
-            return $this->withCorsHeaders($this->createBadRequestResponse('Invalid Mcp-Session-Id header'));
+            return $this->withCorsHeaders($this->createErrorResponse(400, 'Invalid Mcp-Session-Id header'));
         }
 
         $server = $this->mcpServerFactory->create($beUserUid);
@@ -163,12 +173,12 @@ readonly class McpServerMiddleware implements MiddlewareInterface
         return $baseUrl;
     }
 
-    private function createBadRequestResponse(string $error): ResponseInterface
+    private function createErrorResponse(int $status, string $error): ResponseInterface
     {
         $body = $this->streamFactory->createStream(json_encode(['error' => $error], JSON_THROW_ON_ERROR));
 
         return $this->responseFactory
-            ->createResponse(400)
+            ->createResponse($status)
             ->withHeader('Content-Type', 'application/json')
             ->withBody($body);
     }
