@@ -15,13 +15,13 @@ jobs:
       matrix:
         include:
           - php: '8.3'
-            typo3: '^13.4.40'
+            typo3: '^13.4.42'
           - php: '8.5'
-            typo3: '^13.4.40'
+            typo3: '^13.4.42'
           - php: '8.4'
-            typo3: '^14.3.12'
+            typo3: '^14.3.14'
           - php: '8.5'
-            typo3: '^14.3.12'
+            typo3: '^14.3.14'
 
     timeout-minutes: 15
 

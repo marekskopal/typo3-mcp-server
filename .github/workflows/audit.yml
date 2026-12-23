@@ -1,0 +1,49 @@
+name: Dependency Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  # An advisory is published independently of commits here, so check daily as well.
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+      - run: composer install --no-progress
+      # Fails on any published advisory against a resolved dependency.
+      - run: composer audit --no-interaction
+      # A plain install resolves to the newest TYPO3, which already has the fix, so audit the lowest
+      # version of each branch that composer.json allows as well: a new TYPO3 core security release
+      # turns the build red until the floor is raised past it. The other typo3/cms-* packages require
+      # exactly the same version as cms-core.
+      # cms-workspaces, cms-redirects and cms-scheduler are optional, so composer.json does not list
+      # them, but this extension has tools for them.
+      - name: Audit the lowest supported TYPO3 versions
+        run: |
+          versions=$(jq -r '.require["typo3/cms-core"]' composer.json | grep -oE '[0-9]+\.[0-9]+\.[0-9]+')
+          test -n "$versions"
+          status=0
+          for version in $versions; do
+            echo "::group::TYPO3 $version"
+            composer require --no-update --no-interaction "typo3/cms-core:$version" \
+              "typo3/cms-workspaces:$version" "typo3/cms-redirects:$version" "typo3/cms-scheduler:$version"
+            # Composer itself refuses to install a version with an advisory, which has to count as well.
+            # Abandoned packages are only reported: TYPO3 v13 requires one (doctrine/annotations).
+            { composer update --no-install --no-progress --no-interaction && composer audit --locked --abandoned=report --no-interaction; } || status=1
+            echo "::endgroup::"
+          done
+          exit $status
