@@ -31,7 +31,7 @@ These are the kinds of tasks an AI agent can accomplish autonomously through thi
 ## Requirements
 
 - PHP 8.3+
-- TYPO3 v13.4.40+ or v14.3.12+ (the first releases past the TYPO3 security advisories published up to 2026-11-17)
+- TYPO3 v13.4.42+ or v14.3.14+ (the first releases past the TYPO3 security advisories published up to 2026-12-15). Only Composer enforces the v14 minimum: in a classic-mode installation, make sure yourself that TYPO3 v14 is at least 14.3.14, because `ext_emconf.php` can only declare one version range
 
 ## Installation
 
@@ -437,7 +437,7 @@ The **System > MCP Server** backend module provides:
 | `file_search` | Search files by name pattern and/or extension across storage. |
 | `file_get_info` | Get file metadata: UID, name, size, MIME type, public URL. |
 | `file_upload` | Upload a file from text content or base64-encoded binary data. |
-| `file_upload_from_url` | Download a file from URL and store it (max 100 MB). The target storage and folder are resolved and authorized before anything is fetched. |
+| `file_upload_from_url` | Download a file from URL and store it (max 100 MB). The target storage and folder are resolved and authorized before anything is fetched. Internal addresses are refused, but if the server's environment sets a proxy (`http_proxy`, `https_proxy`, `ALL_PROXY`), the proxy resolves the host itself and has to block internal addresses on its own. |
 | `file_copy` | Copy a file to a directory. |
 | `file_delete` | Delete a file by identifier. |
 | `file_move` | Move a file to a different directory. |
@@ -807,7 +807,7 @@ see v14. CI runs PHPStan and PHPUnit against both supported branches; to reprodu
 locally, pin the branch first and restore afterwards:
 
 ```bash
-composer require --no-update typo3/cms-core:^13.4.40 && composer update
+composer require --no-update typo3/cms-core:^13.4.42 && composer update
 vendor/bin/phpstan analyse && vendor/bin/phpunit
 
 git checkout composer.json && composer update

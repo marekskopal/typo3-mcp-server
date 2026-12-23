@@ -6,8 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Security
+- Minimum TYPO3 version raised from 13.4.40 / 14.3.12 to 13.4.42 / 14.3.14. Older releases are affected by the TYPO3 security advisories of 2026-12-15 (TYPO3-CORE-SA-2026-037 to -040 and -042, e.g. CVE-2026-149849). The v14 minimum is enforced by Composer only; `ext_emconf.php` can declare just one version range, so check the version yourself in a classic-mode installation.
+- `file_upload_from_url` no longer reaches internal addresses through a percent-encoded host. The host was checked as written, but cURL decodes it before connecting, so on systems whose resolver accepts such names (Alpine Linux, for example) a user allowed to add files could make the server fetch from an internal address. Only plainly spelled host names are accepted now, for redirects as well; write an international domain name in its `xn--` form.
+- `file_upload_from_url` also refuses shared address space (`100.64.0.0/10`, which includes Alibaba Cloud's metadata service), multicast, the other address ranges that are not public, and Azure's platform address `168.63.129.16`.
+- `file_get_info` keeps a non-admin inside their file mounts. It returned the metadata and public URL of any file in a storage the user had access to, and added a file TYPO3 did not know yet to its index. A file outside the mounts is now answered like a missing one. `file_copy`, `file_move`, `file_rename` and `file_delete` already refused such files, but only after looking them up; they now check first as well.
+
 ### Fixed
 - `workspace_stage_set` changes the stage. It reported success, but TYPO3 ignores the stage in a plain record update and resets it to "editing", so a version never became "ready to publish". The change now goes through the workspace command the backend uses, which also writes it to the record history and sends the workspace's stage notifications. Stage `-20`, described as "ready to review", is refused: in TYPO3 it stands for the act of publishing and is never stored.
+
+### Changed
+- The dependency audit is now its own workflow that also runs daily. It covers the lowest TYPO3 version of each supported branch, including the optional workspaces, redirects and scheduler extensions, so an advisory that affects a version the extension still allows fails the build.
 
 ## [1.7.0] - 2026-12-22
 

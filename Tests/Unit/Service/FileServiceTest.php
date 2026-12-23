@@ -8,6 +8,7 @@ use Doctrine\DBAL\Result;
 use MarekSkopal\MsMcpServer\Service\FileService;
 use MarekSkopal\MsMcpServer\Service\StoragePermissionService;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
 use TYPO3\CMS\Core\Database\ConnectionPool;
@@ -148,6 +149,58 @@ final class FileServiceTest extends TestCase
         $this->expectExceptionCode(1712002001);
 
         $service->getFileInfo(1, '/nonexistent.txt');
+    }
+
+    /** Core would index the file on the way, so an unreadable path must not get as far as the lookup. */
+    #[DataProvider('unreadableFileProvider')]
+    public function testFileOperationsDoNotLookUpUnreadableFile(bool $mayReadFiles, bool $withinMount, \Closure $operation): void
+    {
+        $storage = $this->createMock(ResourceStorage::class);
+        $storage->method('getEvaluatePermissions')->willReturn(true);
+        $storage->method('checkUserActionPermission')->willReturn($mayReadFiles);
+        $storage->method('isWithinFileMountBoundaries')->willReturn($withinMount);
+        $storage->expects(self::never())->method('getFileByIdentifier');
+
+        $storageRepository = $this->createStub(StorageRepository::class);
+        $storageRepository->method('findByUid')->willReturn($storage);
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('File not found: /outside/file.txt');
+
+        $operation($this->createService($storageRepository));
+    }
+
+    /** @return iterable<string, array{bool, bool, \Closure(FileService): mixed}> */
+    public static function unreadableFileProvider(): iterable
+    {
+        $getInfo = static fn (FileService $service): array => $service->getFileInfo(1, '/outside/file.txt');
+
+        yield 'info, outside the mounts' => [true, false, $getInfo];
+        yield 'info, no permission to read files' => [false, true, $getInfo];
+        yield 'copy' => [true, false, static fn (FileService $service) => $service->copyFile(1, '/outside/file.txt', '/')];
+        yield 'move' => [true, false, static fn (FileService $service) => $service->moveFile(1, '/outside/file.txt', '/')];
+        yield 'rename' => [true, false, static fn (FileService $service) => $service->renameFile(1, '/outside/file.txt', 'a.txt')];
+        yield 'delete' => [true, false, static fn (FileService $service) => $service->deleteFile(1, '/outside/file.txt')];
+    }
+
+    public function testGetFileInfoChecksTheRequestedPathAgainstTheMounts(): void
+    {
+        $file = $this->createStub(File::class);
+        $file->method('getName')->willReturn('file.txt');
+
+        $storage = $this->createMock(ResourceStorage::class);
+        $storage->method('getEvaluatePermissions')->willReturn(true);
+        $storage->method('checkUserActionPermission')->willReturn(true);
+        $storage->expects(self::once())
+            ->method('isWithinFileMountBoundaries')
+            ->with(self::callback(static fn (Folder $subject): bool => $subject->getIdentifier() === '/mount/file.txt'))
+            ->willReturn(true);
+        $storage->method('getFileByIdentifier')->willReturn($file);
+
+        $storageRepository = $this->createStub(StorageRepository::class);
+        $storageRepository->method('findByUid')->willReturn($storage);
+
+        self::assertSame('file.txt', $this->createService($storageRepository)->getFileInfo(1, '/mount/file.txt')['name']);
     }
 
     public function testUploadFileCreatesFileWithContent(): void
@@ -406,6 +459,54 @@ final class FileServiceTest extends TestCase
         // Loopback literal — gethostbyname returns 127.0.0.1, which fails the private/reserved
         // IP filter. This also exercises the path that would catch a DNS rebind to localhost.
         $service->uploadFileFromUrl(1, '/', 'http://127.0.0.1/file.txt');
+    }
+
+    /** cURL decodes the host before connecting, so the encoded name must not get as far as the DNS check. */
+    #[DataProvider('hostsNotSpelledPlainlyProvider')]
+    public function testUploadFileFromUrlRejectsHostNotSpelledPlainly(string $url): void
+    {
+        $service = $this->createService(storageRepository: $this->storageRepositoryAllowingUpload());
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionCode(1712002022);
+
+        $service->uploadFileFromUrl(1, '/', $url);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function hostsNotSpelledPlainlyProvider(): iterable
+    {
+        yield 'encoded hyphen' => ['http://127%2d0-0-1.example.com/file.txt'];
+        yield 'encoded dot' => ['http://127%2e0.0.1/file.txt'];
+        yield 'encoded letter' => ['http://ex%61mple.com/file.txt'];
+        yield 'IPv6 literal' => ['http://[::1]/file.txt'];
+        yield 'non-ASCII' => ['http://exämple.com/file.txt'];
+    }
+
+    #[DataProvider('nonPublicAddressesProvider')]
+    public function testUploadFileFromUrlRejectsNonPublicAddress(string $ip): void
+    {
+        $service = $this->createService(storageRepository: $this->storageRepositoryAllowingUpload());
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionCode(1712002015);
+
+        $service->uploadFileFromUrl(1, '/', 'http://' . $ip . '/file.txt');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function nonPublicAddressesProvider(): iterable
+    {
+        yield 'private' => ['10.0.0.1'];
+        yield 'unspecified' => ['0.0.0.0'];
+        yield 'shared address space' => ['100.64.0.1'];
+        yield 'Alibaba Cloud metadata' => ['100.100.100.200'];
+        yield 'IETF protocol assignments' => ['192.0.0.192'];
+        yield 'benchmarking' => ['198.18.0.1'];
+        yield 'multicast' => ['224.0.0.1'];
+        yield 'multicast, upper end' => ['239.255.255.255'];
+        yield 'reserved' => ['240.0.0.1'];
+        yield 'Azure platform endpoint' => ['168.63.129.16'];
     }
 
     public function testUploadFileFromUrlRejectsLinkLocalMetadataIp(): void
