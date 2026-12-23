@@ -662,6 +662,40 @@ final class OAuthMiddlewareTest extends TestCase
         self::assertStringContainsString('state=opaque-state', $location);
     }
 
+    /** @return iterable<string, array{string, string, string}> */
+    public static function redirectTargetProvider(): iterable
+    {
+        yield 'plain' => ['https://client.example/cb', 's', 'https://client.example/cb?code=auth-code&state=s'];
+        yield 'own query' => ['https://client.example/cb?tenant=1', 's', 'https://client.example/cb?tenant=1&code=auth-code&state=s'];
+        yield 'state 0' => ['https://client.example/cb', '0', 'https://client.example/cb?code=auth-code&state=0'];
+        yield 'no state' => ['https://client.example/cb', '', 'https://client.example/cb?code=auth-code'];
+        yield 'private-use scheme' => ['com.example.app:/oauth?a=b', 's', 'com.example.app:/oauth?a=b&code=auth-code&state=s'];
+    }
+
+    #[DataProvider('redirectTargetProvider')]
+    public function testAuthorizePostAddsTheCodeToTheRedirectUri(string $redirectUri, string $state, string $expected): void
+    {
+        $beUser = $this->createStub(BackendUserAuthentication::class);
+        $beUser->method('getUserId')->willReturn(42);
+        $GLOBALS['BE_USER'] = $beUser;
+
+        $request = $this->createRequest('/mcp/oauth/authorize', 'POST');
+        $request->method('getCookieParams')->willReturn(['mcp_csrf' => 'csrf']);
+        $request->method('getParsedBody')->willReturn(
+            ['csrf_token' => 'csrf', 'redirect_uri' => $redirectUri, 'state' => $state] + $this->validAuthorizeParams(),
+        );
+
+        $authorizationService = $this->createStub(AuthorizationService::class);
+        $authorizationService->method('createAuthorizationCode')->willReturn('auth-code');
+
+        $this->createMiddlewareWithCapture(
+            clientRepository: $this->clientRepositoryAcceptingClient(),
+            authorizationService: $authorizationService,
+        )->process($request, $this->createStub(RequestHandlerInterface::class));
+
+        self::assertSame($expected, $this->capturedHeaders['Location'] ?? null);
+    }
+
     public function testAuthorizePostRejectsNonS256Challenge(): void
     {
         $beUser = $this->createStub(BackendUserAuthentication::class);

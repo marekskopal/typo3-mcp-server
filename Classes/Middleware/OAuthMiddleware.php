@@ -289,10 +289,7 @@ readonly class OAuthMiddleware implements MiddlewareInterface
             return $this->createJsonResponse(400, ['error' => 'server_error', 'error_description' => $e->getMessage()]);
         }
 
-        $redirectTarget = $redirectUri . '?' . http_build_query(array_filter([
-            'code' => $code,
-            'state' => $state !== '' ? $state : null,
-        ]));
+        $redirectTarget = $this->buildRedirectTarget($redirectUri, ['code' => $code], $state);
 
         return $this->responseFactory->createResponse(302)
             ->withHeader('Location', $redirectTarget)
@@ -761,14 +758,26 @@ readonly class OAuthMiddleware implements MiddlewareInterface
             return '/';
         }
 
-        $cancelParams = ['error' => 'access_denied'];
+        return htmlspecialchars(
+            $this->buildRedirectTarget($redirectUri, ['error' => 'access_denied'], $state),
+            ENT_QUOTES,
+            'UTF-8',
+        );
+    }
+
+    /**
+     * The redirect URI with the response parameters added. A registered URI may carry a query of its own,
+     * which has to be kept (RFC 6749 §3.1.2).
+     *
+     * @param array<string, string> $params
+     */
+    private function buildRedirectTarget(string $redirectUri, array $params, string $state): string
+    {
         if ($state !== '') {
-            $cancelParams['state'] = $state;
+            $params['state'] = $state;
         }
 
-        $separator = str_contains($redirectUri, '?') ? '&' : '?';
-
-        return htmlspecialchars($redirectUri . $separator . http_build_query($cancelParams), ENT_QUOTES, 'UTF-8');
+        return $redirectUri . (str_contains($redirectUri, '?') ? '&' : '?') . http_build_query($params);
     }
 
     private function resolveIpAddress(ServerRequestInterface $request): string
