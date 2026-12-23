@@ -28,6 +28,8 @@ readonly class WorkspaceToolRegistrar
 {
     private const string WORKSPACE_TABLE = 'sys_workspace';
 
+    private const int STAGE_READY_TO_PUBLISH = -10;
+
     private const array WORKSPACE_LIST_FIELDS = [
         'uid',
         'title',
@@ -469,6 +471,13 @@ readonly class WorkspaceToolRegistrar
                     $workspaceVersionUid,
                     $stage,
                 ): RecordUpdatedResult {
+                    // Core would store -20 for an admin although it only stands for the act of publishing.
+                    if ($stage < 0 && $stage !== self::STAGE_READY_TO_PUBLISH) {
+                        throw new ToolCallException(
+                            'Stage ' . $stage . ' cannot be set: use 0 (editing), -10 (ready to publish) or a sys_workspace_stage uid',
+                        );
+                    }
+
                     $beUser = self::requireBackendUser();
                     // @phpstan-ignore method.internal
                     if (!$beUser->workspaceCheckStageForCurrent($stage)) {
@@ -481,14 +490,25 @@ readonly class WorkspaceToolRegistrar
                         throw self::versionNotFound($table, $workspaceVersionUid, $workspaceId);
                     }
 
-                    $dataHandlerService->updateRecord($table, $workspaceVersionUid, ['t3ver_stage' => $stage]);
+                    // Not a field update: DataHandler ignores t3ver_stage in a datamap and resets the stage to 0.
+                    $dataHandlerService->processCommand([
+                        $table => [
+                            $workspaceVersionUid => [
+                                'version' => [
+                                    'action' => 'setStage',
+                                    'stageId' => $stage,
+                                    'comment' => '',
+                                ],
+                            ],
+                        ],
+                    ]);
 
                     return new RecordUpdatedResult($workspaceVersionUid, ['t3ver_stage']);
                 }, arguments: [$table, $workspaceVersionUid, $stage], tableName: $table, recordUid: $workspaceVersionUid);
             },
             name: 'workspace_stage_set',
             description: 'Move a workspace version to a different stage. Pass table, workspaceVersionUid, and stage.'
-                . ' Built-in stages: 0 = editing, -10 = ready to publish, -20 = ready to review.'
+                . ' Built-in stages: 0 = editing, -10 = ready to publish.'
                 . ' Custom stage uids (>0) reference sys_workspace_stage. Validates current user access via workspaceCheckStageForCurrent.',
             annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
         );

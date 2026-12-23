@@ -567,7 +567,7 @@ final class WorkspaceToolRegistrarTest extends TestCase
         self::assertSame(100, $discardResult->uid);
     }
 
-    public function testStageSetToolUpdatesT3verStage(): void
+    public function testStageSetToolRunsSetStageCommand(): void
     {
         $this->givenWorkspaceUser();
 
@@ -582,8 +582,8 @@ final class WorkspaceToolRegistrarTest extends TestCase
 
         $dataHandlerService = $this->createMock(DataHandlerService::class);
         $dataHandlerService->expects(self::once())
-            ->method('updateRecord')
-            ->with('pages', 100, ['t3ver_stage' => -10]);
+            ->method('processCommand')
+            ->with(['pages' => [100 => ['version' => ['action' => 'setStage', 'stageId' => -10, 'comment' => '']]]]);
 
         $closure = $this->getRegisteredClosure(
             $this->createStub(RecordService::class),
@@ -595,6 +595,26 @@ final class WorkspaceToolRegistrarTest extends TestCase
 
         self::assertInstanceOf(RecordUpdatedResult::class, $stageResult);
         self::assertSame(100, $stageResult->uid);
+    }
+
+    public function testStageSetToolRefusesTheStageThatStandsForPublishing(): void
+    {
+        $this->givenWorkspaceUser();
+
+        $dataHandlerService = $this->createMock(DataHandlerService::class);
+        $dataHandlerService->expects(self::never())->method('processCommand');
+
+        $closure = $this->getRegisteredClosure(
+            $this->createStub(RecordService::class),
+            $dataHandlerService,
+            $this->createStub(ConnectionPool::class),
+            'workspace_stage_set',
+        );
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('Stage -20 cannot be set');
+
+        $closure('pages', 100, -20);
     }
 
     public function testStageSetToolReturnsErrorWhenStageNotAccessible(): void
