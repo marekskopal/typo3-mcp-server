@@ -181,6 +181,18 @@ readonly class PermissionService
     }
 
     /**
+     * The mount points themselves, or null for admins (unrestricted).
+     *
+     * @return list<int>|null
+     */
+    public function getWebmounts(): ?array
+    {
+        $backendUser = $this->getBackendUser();
+
+        return $backendUser->isAdmin() ? null : array_map(intval(...), $backendUser->getWebmounts());
+    }
+
+    /**
      * All page uids reachable through the user's webmounts — the mounts themselves plus every
      * descendant page the user may show — or null for admins (unrestricted). This mirrors how
      * core's live search confines non-admin results (DatabaseRecordProvider::getPageIdList()).

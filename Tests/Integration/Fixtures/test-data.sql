@@ -94,6 +94,11 @@ ON DUPLICATE KEY UPDATE usergroup = '10,11', admin = 0, deleted = 0, disable = 0
 
 UPDATE sys_workspace SET members = 'be_users_11' WHERE uid = 1;
 
+-- Inside the mount and the site, but without any grant for the editors.
+INSERT INTO pages (uid, pid, title, doktype, slug, hidden, deleted, perms_userid, perms_groupid, perms_group, perms_everybody, crdate, tstamp)
+VALUES (93, 1, 'Page Without Editor Access', 1, '/no-editor-access', 0, 0, 1, 0, 0, 0, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())
+ON DUPLICATE KEY UPDATE pid = 1, hidden = 0, deleted = 0, perms_groupid = 0, perms_group = 0, perms_everybody = 0;
+
 -- SHOW (1) + EDIT (2) + CONTENT_EDIT (16), but not DELETE (4).
 INSERT INTO pages (uid, pid, title, doktype, slug, hidden, deleted, perms_userid, perms_groupid, perms_group, perms_everybody, sorting, crdate, tstamp)
 VALUES (81, 1, 'Editable Undeletable Page', 1, '/editable-undeletable', 0, 0, 1, 10, 19, 0, 1, UNIX_TIMESTAMP(), UNIX_TIMESTAMP())

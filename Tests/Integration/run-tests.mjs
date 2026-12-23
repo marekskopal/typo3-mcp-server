@@ -104,6 +104,22 @@ class IntegrationTestRunner {
         }
     }
 
+    /** Read a resource and return its parsed JSON. Throws on error. */
+    async readResource(uri) {
+        const result = await this.client.readResource({ uri });
+        return JSON.parse(result.contents[0].text);
+    }
+
+    /** The message of the error `action` throws with the uid replaced, or null when it succeeds. */
+    async refusalOf(action, uid) {
+        try {
+            await action();
+            return null;
+        } catch (e) {
+            return e.message.replaceAll(String(uid), 'UID');
+        }
+    }
+
     /** Call a tool, record pass/fail, return result or null. */
     async testTool(name, args = {}) {
         if (!this.availableTools.has(name)) {
@@ -1753,6 +1769,22 @@ class IntegrationTestRunner {
             'out-of-mount page leaked into search results',
         );
 
+        section('Editor: page access of site and layout reads');
+        const languages = await this.callToolSafe('site_languages', { pageId: 80 });
+        this.check('site_languages on a mounted page', Array.isArray(languages) && languages.length > 0, `got ${JSON.stringify(languages)}`);
+        const layout = await this.readResource('typo3://pages/80/backend-layout').catch(e => e.message);
+        this.check('backend-layout of a mounted page', Array.isArray(layout?.columns), `got ${JSON.stringify(layout)}`);
+        const sites = await this.readResource('typo3://sites').catch(e => e.message);
+        this.check('typo3://sites lists the mounted site', Array.isArray(sites) && sites.some(s => s.rootPageId === 1), `got ${JSON.stringify(sites)}`);
+
+        for (const [name, action] of [
+            ['site_languages', uid => () => this.callTool('site_languages', { pageId: uid })],
+            ['backend-layout', uid => () => this.readResource(`typo3://pages/${uid}/backend-layout`)],
+        ]) {
+            const [hidden, missing] = [await this.refusalOf(action(93), 93), await this.refusalOf(action(999999), 999999)];
+            this.check(`${name} answers alike for a hidden and a missing page`, hidden !== null && hidden === missing, `hidden: ${hidden} / missing: ${missing}`);
+        }
+
         section('Editor: filemount containment');
 
         // Regression guard for issue #8. Core attaches filemounts through StoragePermissionsAspect,
@@ -1911,6 +1943,8 @@ class IntegrationTestRunner {
                 && (await this.callTool('pages_get', { uid: 81 })).title === 'Edited after the move',
             `state ${(await change())?.state}, title ${(await this.callToolSafe('pages_get', { uid: 81 }))?.title}, error ${error}`);
 
+            await this.checkChangesOutsideTheWebmount();
+
             const [hidden, missing] = [await refusal(91), await refusal(999999)];
             this.check('pages_delete answers alike for a hidden and a missing page', hidden !== null && hidden === missing, `hidden: ${hidden} / missing: ${missing}`);
         } finally {
@@ -1919,6 +1953,43 @@ class IntegrationTestRunner {
                 await this.callToolSafe('workspace_discard', { table: 'pages', workspaceVersionUid: left.uid });
             }
             await this.callToolSafe('workspace_switch', { workspaceId: 0 });
+        }
+    }
+
+    /** An admin changes page 91, outside the editor's webmount, in the same workspace; the editor must not learn of it. */
+    async checkChangesOutsideTheWebmount() {
+        const admin = new IntegrationTestRunner('admin');
+        await admin.connect();
+        const outside = [];
+        try {
+            await admin.callTool('workspace_switch', { workspaceId: 1 });
+            await admin.callTool('pages_update', { uid: 91, fields: JSON.stringify({ title: 'Changed outside the mount' }) });
+            await admin.callTool('content_create', { pid: 91, fields: JSON.stringify({ header: 'New outside the mount' }) });
+            const { tables } = await admin.callTool('workspace_changes_list', {});
+            for (const [table, isOutside] of [['pages', c => c.liveUid === 91], ['tt_content', c => c.pid === 91]]) {
+                outside.push(...(tables[table] ?? []).filter(isOutside).map(c => ({ table, uid: c.uid })));
+            }
+            this.check('fixture: an admin changed a page and content outside the webmount', outside.length === 2, `got ${JSON.stringify(outside)}`);
+
+            const seen = (await this.callTool('workspace_changes_list', {})).tables;
+            this.check('workspace_changes_list lists the change inside the webmount', seen.pages?.some(c => c.liveUid === 81), `got ${JSON.stringify(seen)}`);
+            this.check('workspace_changes_list omits changes outside the webmount',
+                !outside.some(({ table, uid }) => seen[table]?.some(c => c.uid === uid)), `got ${JSON.stringify(seen)}`);
+
+            for (const { table, uid } of outside) {
+                for (const tool of ['workspace_publish', 'workspace_discard']) {
+                    const at = version => this.refusalOf(() => this.callTool(tool, { table, workspaceVersionUid: version }), version);
+                    const [hidden, missing] = [await at(uid), await at(999999)];
+                    this.check(`${tool} answers alike for a hidden and a missing ${table} version`,
+                        hidden !== null && hidden === missing, `hidden: ${hidden} / missing: ${missing}`);
+                }
+            }
+        } finally {
+            for (const { table, uid } of outside) {
+                await admin.callToolSafe('workspace_discard', { table, workspaceVersionUid: uid });
+            }
+            await admin.callToolSafe('workspace_switch', { workspaceId: 0 });
+            await admin.disconnect();
         }
     }
 

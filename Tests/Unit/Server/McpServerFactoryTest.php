@@ -179,7 +179,7 @@ final class McpServerFactoryTest extends TestCase
         $dataHandlerService = new DataHandlerService($this->createStub(SiteFinder::class), new MmFieldNormalizer($tcaSchemaService), new NullLogger());
         $fileService = new FileService($storageRepository, $connectionPool, new StoragePermissionService());
         $logger = new NullLogger();
-        $siteLanguageService = new SiteLanguageService($siteFinder);
+        $siteLanguageService = new SiteLanguageService($siteFinder, $this->recordServiceWithPage());
         $cacheService = new CacheService($this->createStub(CacheManager::class));
         $backendLayoutService = new BackendLayoutService($this->createStub(BackendLayoutView::class));
 
@@ -226,11 +226,11 @@ final class McpServerFactoryTest extends TestCase
 
         $resources = [
             new SystemInfoResource($typo3Version, $this->createStub(PermissionService::class)),
-            new SiteConfigurationResource($siteFinder),
+            new SiteConfigurationResource($siteFinder, $this->createStub(PermissionService::class)),
             new TcaTablesResource($this->createStub(PermissionService::class)),
             new BackendUserResource(),
             new TcaTableSchemaResource($tcaSchemaService, $this->createStub(PermissionService::class)),
-            new BackendLayoutResource($backendLayoutService),
+            new BackendLayoutResource($backendLayoutService, $this->recordServiceWithPage()),
         ];
 
         $prompts = [
@@ -335,5 +335,13 @@ final class McpServerFactoryTest extends TestCase
         }
 
         self::assertSame([], $missing, 'Tool classes without #[McpTool] attribute (exclude in Services.yaml or add attribute): ' . implode(', ', $missing));
+    }
+
+    private function recordServiceWithPage(bool $readable = true): RecordService
+    {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('isPageReadable')->willReturn($readable);
+
+        return $recordService;
     }
 }
