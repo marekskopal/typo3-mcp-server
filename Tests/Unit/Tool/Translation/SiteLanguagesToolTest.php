@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace MarekSkopal\MsMcpServer\Tests\Unit\Tool\Translation;
 
+use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Service\SiteLanguageService;
 use MarekSkopal\MsMcpServer\Tests\Unit\Support\JsonResult;
 use MarekSkopal\MsMcpServer\Tool\Translation\SiteLanguagesTool;
+use Mcp\Exception\ToolCallException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use TYPO3\CMS\Core\Exception\SiteNotFoundException;
@@ -39,7 +41,7 @@ final class SiteLanguagesToolTest extends TestCase
         $siteFinder = $this->createStub(SiteFinder::class);
         $siteFinder->method('getSiteByPageId')->willReturn($site);
 
-        $service = new SiteLanguageService($siteFinder);
+        $service = new SiteLanguageService($siteFinder, $this->recordServiceWithPage());
         $tool = new SiteLanguagesTool($service);
         $result = JsonResult::of($tool->execute(1));
 
@@ -54,12 +56,33 @@ final class SiteLanguagesToolTest extends TestCase
         $siteFinder = $this->createStub(SiteFinder::class);
         $siteFinder->method('getSiteByPageId')->willThrowException(new SiteNotFoundException('Site not found'));
 
-        $service = new SiteLanguageService($siteFinder);
+        $service = new SiteLanguageService($siteFinder, $this->recordServiceWithPage());
         $tool = new SiteLanguagesTool($service);
 
         $this->expectException(SiteNotFoundException::class);
         $this->expectExceptionMessage('Site not found');
 
         $tool->execute(999);
+    }
+
+    public function testExecuteAnswersAnUnreadablePageLikeAMissingOne(): void
+    {
+        $siteFinder = $this->createMock(SiteFinder::class);
+        $siteFinder->expects(self::never())->method('getSiteByPageId');
+
+        $tool = new SiteLanguagesTool(new SiteLanguageService($siteFinder, $this->recordServiceWithPage(false)));
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('Page 90 not found.');
+
+        $tool->execute(90);
+    }
+
+    private function recordServiceWithPage(bool $readable = true): RecordService
+    {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('isPageReadable')->willReturn($readable);
+
+        return $recordService;
     }
 }

@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Security
+- Reads about a page check that the user may see it. `site_languages`, the backend layout resource and the two translation prompts answered for any page, `typo3://sites` listed every site, and `workspace_changes_list` included uid, pid and stage of changes outside the user's web mounts. A page or version out of reach is now answered like a missing one, also by `workspace_publish`, `workspace_discard` and `workspace_stage_set`, and `typo3://sites` lists the sites that overlap the user's web mounts. Nothing changes for administrators.
+
 ## [1.7.1] - 2026-12-23
 
 ### Security

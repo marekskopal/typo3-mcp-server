@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MarekSkopal\MsMcpServer\Tests\Unit\Service;
 
+use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Service\SiteLanguageService;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
@@ -37,7 +38,7 @@ final class SiteLanguageServiceTest extends TestCase
         $siteFinder = $this->createStub(SiteFinder::class);
         $siteFinder->method('getSiteByPageId')->willReturn($site);
 
-        $service = new SiteLanguageService($siteFinder);
+        $service = new SiteLanguageService($siteFinder, $this->recordServiceWithPage());
         $result = $service->getLanguagesForPage(1);
 
         self::assertCount(2, $result);
@@ -55,9 +56,17 @@ final class SiteLanguageServiceTest extends TestCase
         $siteFinder = $this->createStub(SiteFinder::class);
         $siteFinder->method('getSiteByPageId')->willThrowException(new SiteNotFoundException('No site found'));
 
-        $service = new SiteLanguageService($siteFinder);
+        $service = new SiteLanguageService($siteFinder, $this->recordServiceWithPage());
 
         $this->expectException(SiteNotFoundException::class);
         $service->getLanguagesForPage(999);
+    }
+
+    private function recordServiceWithPage(bool $readable = true): RecordService
+    {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('isPageReadable')->willReturn($readable);
+
+        return $recordService;
     }
 }

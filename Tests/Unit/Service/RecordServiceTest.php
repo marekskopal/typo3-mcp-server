@@ -1032,6 +1032,14 @@ final class RecordServiceTest extends TestCase
         self::assertContains('1 = 0', $andWhereConditions);
     }
 
+    public function testVersionReadConstraintAcceptsAPageThroughItsLiveUid(): void
+    {
+        $andWhereConditions = $this->capturePagesAndWhereConditions([7, 9], versions: true);
+
+        // The version of a mount point is not itself among the webmount pages, the live page is.
+        self::assertSame(['((uid IN (7,9)) OR (t3ver_oid IN (7,9)))'], $andWhereConditions);
+    }
+
     /**
      * Run a non-admin findByUid('pages', …) with the given webmount page ids and return every
      * condition string passed to andWhere().
@@ -1039,7 +1047,7 @@ final class RecordServiceTest extends TestCase
      * @param list<int> $webmountPageIds
      * @return list<string>
      */
-    private function capturePagesAndWhereConditions(array $webmountPageIds): array
+    private function capturePagesAndWhereConditions(array $webmountPageIds, bool $versions = false): array
     {
         $andWhereConditions = [];
 
@@ -1053,6 +1061,9 @@ final class RecordServiceTest extends TestCase
             );
         $expressionBuilder->method('eq')
             ->willReturnCallback(static fn(string $field, mixed $value): string => $field . ' = ' . $value);
+
+        $expressionBuilder->method('or')
+            ->willReturnCallback(static fn(string ...$parts): CompositeExpression => CompositeExpression::or(...$parts));
 
         $queryBuilder = $this->createStub(QueryBuilder::class);
         $queryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
@@ -1084,7 +1095,11 @@ final class RecordServiceTest extends TestCase
         $permissionService->method('getWebmountPageIds')->willReturn($webmountPageIds);
 
         $service = new RecordService($connectionPool, new WorkspaceContextService(), $permissionService, $this->createMmRelationResolver());
-        $service->findByUid('pages', 7, ['uid', 'title']);
+        if ($versions) {
+            $service->applyVersionReadConstraint($queryBuilder, 'pages');
+        } else {
+            $service->findByUid('pages', 7, ['uid', 'title']);
+        }
 
         return $andWhereConditions;
     }

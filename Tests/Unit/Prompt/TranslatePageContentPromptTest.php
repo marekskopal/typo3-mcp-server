@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MarekSkopal\MsMcpServer\Tests\Unit\Prompt;
 
 use MarekSkopal\MsMcpServer\Prompt\TranslatePageContentPrompt;
+use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Service\SiteLanguageService;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
@@ -66,6 +67,14 @@ final class TranslatePageContentPromptTest extends TestCase
         $siteFinder = $this->createStub(SiteFinder::class);
         $siteFinder->method('getSiteByPageId')->willReturn($site);
 
-        return new SiteLanguageService($siteFinder);
+        return new SiteLanguageService($siteFinder, $this->recordServiceWithPage());
+    }
+
+    private function recordServiceWithPage(bool $readable = true): RecordService
+    {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('isPageReadable')->willReturn($readable);
+
+        return $recordService;
     }
 }

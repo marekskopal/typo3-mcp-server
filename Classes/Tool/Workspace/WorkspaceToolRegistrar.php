@@ -232,6 +232,7 @@ readonly class WorkspaceToolRegistrar
 
     private function registerChangesListTool(Builder $builder): void
     {
+        $recordService = $this->recordService;
         $connectionPool = $this->connectionPool;
         $permissionService = $this->permissionService;
         $logger = $this->logger;
@@ -242,6 +243,7 @@ readonly class WorkspaceToolRegistrar
                 string $table = '',
                 int $limit = 100,
             ) use (
+                $recordService,
                 $connectionPool,
                 $permissionService,
                 $logger,
@@ -251,7 +253,7 @@ readonly class WorkspaceToolRegistrar
                     'workspace_changes_list',
                     $auditLogger,
                     $logger,
-                    static function () use ($connectionPool, $permissionService, $table, $limit): WorkspaceChangesResult {
+                    static function () use ($recordService, $connectionPool, $permissionService, $table, $limit): WorkspaceChangesResult {
                         $beUser = self::requireBackendUser();
                         $workspaceId = (int) $beUser->workspace;
 
@@ -276,7 +278,7 @@ readonly class WorkspaceToolRegistrar
                             $queryBuilder = $connectionPool->getQueryBuilderForTable($tableName);
                             $queryBuilder->getRestrictions()->removeAll();
 
-                            $rows = $queryBuilder
+                            $queryBuilder
                                 ->select('uid', 'pid', 't3ver_oid', 't3ver_state', 't3ver_stage', 't3ver_wsid')
                                 ->from($tableName)
                                 ->where(
@@ -286,9 +288,10 @@ readonly class WorkspaceToolRegistrar
                                     ),
                                 )
                                 ->setMaxResults($limit)
-                                ->orderBy('uid', 'DESC')
-                                ->executeQuery()
-                                ->fetchAllAssociative();
+                                ->orderBy('uid', 'DESC');
+                            $recordService->applyVersionReadConstraint($queryBuilder, $tableName);
+
+                            $rows = $queryBuilder->executeQuery()->fetchAllAssociative();
 
                             if ($rows === []) {
                                 continue;
@@ -325,7 +328,7 @@ readonly class WorkspaceToolRegistrar
                 );
             },
             name: 'workspace_changes_list',
-            description: 'List records modified in the current workspace, grouped by table.'
+            description: 'List records modified in the current workspace on pages the user may read, grouped by table.'
                 . ' Optional table filter restricts to a single workspace-aware table.'
                 . ' Each record includes uid (workspace version), liveUid (t3ver_oid, 0 for new placeholders),'
                 . ' state (default, new, deletePlaceholder, movePointer), and stage (-10/-20/0/custom).',
@@ -335,6 +338,7 @@ readonly class WorkspaceToolRegistrar
 
     private function registerPublishTool(Builder $builder): void
     {
+        $recordService = $this->recordService;
         $dataHandlerService = $this->dataHandlerService;
         $connectionPool = $this->connectionPool;
         $permissionService = $this->permissionService;
@@ -346,6 +350,7 @@ readonly class WorkspaceToolRegistrar
                 string $table,
                 int $workspaceVersionUid,
             ) use (
+                $recordService,
                 $dataHandlerService,
                 $connectionPool,
                 $permissionService,
@@ -353,6 +358,7 @@ readonly class WorkspaceToolRegistrar
                 $auditLogger
             ): RecordUpdatedResult {
                 return RegistrarToolRunner::run('workspace_publish', $auditLogger, $logger, static function () use (
+                    $recordService,
                     $dataHandlerService,
                     $connectionPool,
                     $permissionService,
@@ -360,7 +366,14 @@ readonly class WorkspaceToolRegistrar
                     $workspaceVersionUid,
                 ): RecordUpdatedResult {
                     $workspaceId = (int) self::requireBackendUser()->workspace;
-                    $row = self::loadVersionRow($connectionPool, $permissionService, $table, $workspaceVersionUid, $workspaceId);
+                    $row = self::loadVersionRow(
+                        $recordService,
+                        $connectionPool,
+                        $permissionService,
+                        $table,
+                        $workspaceVersionUid,
+                        $workspaceId,
+                    );
                     if ($row === null) {
                         throw self::versionNotFound($table, $workspaceVersionUid, $workspaceId);
                     }
@@ -394,6 +407,7 @@ readonly class WorkspaceToolRegistrar
 
     private function registerDiscardTool(Builder $builder): void
     {
+        $recordService = $this->recordService;
         $dataHandlerService = $this->dataHandlerService;
         $connectionPool = $this->connectionPool;
         $permissionService = $this->permissionService;
@@ -405,6 +419,7 @@ readonly class WorkspaceToolRegistrar
                 string $table,
                 int $workspaceVersionUid,
             ) use (
+                $recordService,
                 $dataHandlerService,
                 $connectionPool,
                 $permissionService,
@@ -412,6 +427,7 @@ readonly class WorkspaceToolRegistrar
                 $auditLogger
             ): RecordDeletedResult {
                 return RegistrarToolRunner::run('workspace_discard', $auditLogger, $logger, static function () use (
+                    $recordService,
                     $dataHandlerService,
                     $connectionPool,
                     $permissionService,
@@ -419,7 +435,14 @@ readonly class WorkspaceToolRegistrar
                     $workspaceVersionUid,
                 ): RecordDeletedResult {
                     $workspaceId = (int) self::requireBackendUser()->workspace;
-                    $row = self::loadVersionRow($connectionPool, $permissionService, $table, $workspaceVersionUid, $workspaceId);
+                    $row = self::loadVersionRow(
+                        $recordService,
+                        $connectionPool,
+                        $permissionService,
+                        $table,
+                        $workspaceVersionUid,
+                        $workspaceId,
+                    );
                     if ($row === null) {
                         throw self::versionNotFound($table, $workspaceVersionUid, $workspaceId);
                     }
@@ -445,6 +468,7 @@ readonly class WorkspaceToolRegistrar
 
     private function registerStageSetTool(Builder $builder): void
     {
+        $recordService = $this->recordService;
         $dataHandlerService = $this->dataHandlerService;
         $connectionPool = $this->connectionPool;
         $permissionService = $this->permissionService;
@@ -457,6 +481,7 @@ readonly class WorkspaceToolRegistrar
                 int $workspaceVersionUid,
                 int $stage,
             ) use (
+                $recordService,
                 $dataHandlerService,
                 $connectionPool,
                 $permissionService,
@@ -464,6 +489,7 @@ readonly class WorkspaceToolRegistrar
                 $auditLogger
             ): RecordUpdatedResult {
                 return RegistrarToolRunner::run('workspace_stage_set', $auditLogger, $logger, static function () use (
+                    $recordService,
                     $dataHandlerService,
                     $connectionPool,
                     $permissionService,
@@ -485,7 +511,14 @@ readonly class WorkspaceToolRegistrar
                     }
 
                     $workspaceId = (int) self::requireBackendUser()->workspace;
-                    $row = self::loadVersionRow($connectionPool, $permissionService, $table, $workspaceVersionUid, $workspaceId);
+                    $row = self::loadVersionRow(
+                        $recordService,
+                        $connectionPool,
+                        $permissionService,
+                        $table,
+                        $workspaceVersionUid,
+                        $workspaceId,
+                    );
                     if ($row === null) {
                         throw self::versionNotFound($table, $workspaceVersionUid, $workspaceId);
                     }
@@ -540,7 +573,7 @@ readonly class WorkspaceToolRegistrar
 
     /**
      * The workspace version with $uid, or null when it does not exist, belongs to another
-     * workspace, lives in a table the caller may not read, or in one that is not workspace-aware.
+     * workspace, lives in a table or on a page the caller may not read, or in a table that is not workspace-aware.
      *
      * Every refusal returns the same null and the callers report one message, so these tools
      * cannot be used to probe which uids exist in a table outside the caller's `tables_select`
@@ -550,6 +583,7 @@ readonly class WorkspaceToolRegistrar
      * @return array<string, mixed>|null
      */
     private static function loadVersionRow(
+        RecordService $recordService,
         ConnectionPool $connectionPool,
         PermissionService $permissionService,
         string $table,
@@ -566,7 +600,7 @@ readonly class WorkspaceToolRegistrar
         $queryBuilder = $connectionPool->getQueryBuilderForTable($table);
         $queryBuilder->getRestrictions()->removeAll();
 
-        $row = $queryBuilder
+        $queryBuilder
             ->select('uid', 'pid', 't3ver_oid', 't3ver_state', 't3ver_stage', 't3ver_wsid')
             ->from($table)
             ->where(
@@ -579,9 +613,10 @@ readonly class WorkspaceToolRegistrar
                     't3ver_wsid',
                     $queryBuilder->createNamedParameter($workspaceId, ParameterType::INTEGER),
                 ),
-            )
-            ->executeQuery()
-            ->fetchAssociative();
+            );
+        $recordService->applyVersionReadConstraint($queryBuilder, $table);
+
+        $row = $queryBuilder->executeQuery()->fetchAssociative();
 
         return $row !== false ? $row : null;
     }

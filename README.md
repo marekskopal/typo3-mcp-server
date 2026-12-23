@@ -641,7 +641,7 @@ Registered only when `typo3/cms-workspaces` is installed. Direct (live-mode) ope
 | `workspace_list` | List workspaces accessible to the current backend user (including the implicit live workspace, uid 0). |
 | `workspace_get` | Get workspace metadata by uid: title, custom stages flag, current user access level. |
 | `workspace_switch` | Switch the active workspace. Persists to `be_users.workspace_id`. Use uid `0` to return to live. |
-| `workspace_changes_list` | List records modified in the current workspace, grouped by table, with `t3ver_state` and stage. Limited to tables the user may read. |
+| `workspace_changes_list` | List records modified in the current workspace, grouped by table, with `t3ver_state` and stage. Limited to tables and pages the user may read. |
 | `workspace_publish` | Publish a workspace version to live (swap). The version must live in the user's current workspace and in a table they may read — otherwise it reports "not found"; use `workspace_switch` first. |
 | `workspace_discard` | Discard a workspace version, dropping unpublished changes. |
 | `workspace_stage_set` | Move a workspace version to a different stage (`0` editing, `-10` ready to publish, or a custom stage uid). |
@@ -685,7 +685,7 @@ Resources provide read-only context about the TYPO3 instance. AI clients can rea
 | Resource | URI | Description |
 |----------|-----|-------------|
 | System Info | `typo3://system/info` | TYPO3 version, PHP version, OS; application context and project path for administrators only (`null` otherwise) |
-| Site Configuration | `typo3://sites` | All sites with root pages, base URLs, and languages |
+| Site Configuration | `typo3://sites` | Sites with root pages, base URLs, and languages; a non-admin gets those that overlap their web mounts |
 | TCA Tables | `typo3://schema/tables` | Database tables with labels, limited to those the user may read (`tables_select`) |
 | Backend User | `typo3://user/me` | Current user's UID, username, admin status, groups |
 | Table Schema | `typo3://schema/tables/{tableName}` | Full field schema for a specific table; refused for a table outside the user's `tables_select` grant |

@@ -72,6 +72,23 @@ readonly class RecordService
         return $this->present($table, $this->mmRelationResolver->resolve($table, $overlaid, $fields));
     }
 
+    /** Whether pages_get would return the page. False for a missing page too, so callers can answer both alike. */
+    public function isPageReadable(int $pageId): bool
+    {
+        return $this->permissionService->canSelectTable('pages') && $this->findByUid('pages', $pageId, ['uid']) !== null;
+    }
+
+    /**
+     * Confines a query for workspace versions to the pages the user may read.
+     *
+     * A page counts as readable through the version or through the live page behind it: a mount point's own
+     * version is no descendant of the mount, and a page moved out of the mounts is still there in live.
+     */
+    public function applyVersionReadConstraint(QueryBuilder $queryBuilder, string $table): void
+    {
+        $this->applyPageReadConstraint($queryBuilder, $table, true);
+    }
+
     /**
      * The record's inline child records as UID lists per field (#41). Separate from findByUid() so only
      * the single-record tools pay the extra query per inline field.
@@ -394,7 +411,7 @@ readonly class RecordService
      * For `pages` the perms clause is applied directly; other tables are constrained to rows whose
      * page (pid) the user may show.
      */
-    private function applyPageReadConstraint(QueryBuilder $queryBuilder, string $table): void
+    private function applyPageReadConstraint(QueryBuilder $queryBuilder, string $table, bool $versions = false): void
     {
         if ($this->permissionService->isAdmin()) {
             return;
@@ -409,7 +426,12 @@ readonly class RecordService
         if ($table === 'pages') {
             // PagePermissionRestriction only constrains the `pages` table, so it applies directly.
             $queryBuilder->getRestrictions()->add($restriction);
-            $queryBuilder->andWhere($this->buildWebmountCondition($queryBuilder, 'uid'));
+            $queryBuilder->andWhere($versions
+                ? $queryBuilder->expr()->or(
+                    $this->buildWebmountCondition($queryBuilder, 'uid'),
+                    $this->buildWebmountCondition($queryBuilder, 't3ver_oid'),
+                )
+                : $this->buildWebmountCondition($queryBuilder, 'uid'));
 
             return;
         }
