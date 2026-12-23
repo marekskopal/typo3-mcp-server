@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Security
+- `file_upload_from_url` no longer reaches internal addresses through a percent-encoded host. The host was checked as written, but cURL decodes it before connecting, so on systems whose resolver accepts such names (Alpine Linux, for example) a user allowed to add files could make the server fetch from an internal address. Only plainly spelled host names are accepted now, for redirects as well; write an international domain name in its `xn--` form.
+- `file_upload_from_url` also refuses shared address space (`100.64.0.0/10`, which includes Alibaba Cloud's metadata service), multicast, the other address ranges that are not public, and Azure's platform address `168.63.129.16`.
+
 ## [1.7.0] - 2026-12-22
 
 ### Added
