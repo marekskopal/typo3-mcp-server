@@ -30,11 +30,11 @@
         "php": ">=8.3",
         "ext-curl": "*",
         "mcp/sdk": "^0.9",
-        "typo3/cms-backend": "^13.4.40 || ^14.3.12",
-        "typo3/cms-core": "^13.4.40 || ^14.3.12",
-        "typo3/cms-extbase": "^13.4.40 || ^14.3.12",
-        "typo3/cms-fluid": "^13.4.40 || ^14.3.12",
-        "typo3/cms-frontend": "^13.4.40 || ^14.3.12"
+        "typo3/cms-backend": "^13.4.42 || ^14.3.14",
+        "typo3/cms-core": "^13.4.42 || ^14.3.14",
+        "typo3/cms-extbase": "^13.4.42 || ^14.3.14",
+        "typo3/cms-fluid": "^13.4.42 || ^14.3.14",
+        "typo3/cms-frontend": "^13.4.42 || ^14.3.14"
     },
     "require-dev": {
         "dg/bypass-finals": "^1.11",
