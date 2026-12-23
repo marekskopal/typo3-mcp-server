@@ -26,6 +26,8 @@ use const CURLOPT_TIMEOUT;
 use const CURLOPT_URL;
 use const CURLOPT_USERAGENT;
 use const CURLOPT_XFERINFOFUNCTION;
+use const FILTER_FLAG_GLOBAL_RANGE;
+use const FILTER_FLAG_IPV4;
 use const FILTER_FLAG_NO_PRIV_RANGE;
 use const FILTER_FLAG_NO_RES_RANGE;
 use const FILTER_VALIDATE_IP;
@@ -36,6 +38,9 @@ use const PHP_URL_SCHEME;
 
 readonly class FileService
 {
+    /** DNS, DHCP and VM agent endpoint, reachable from inside every Azure virtual machine. */
+    private const string AZURE_PLATFORM_ADDRESS = '168.63.129.16';
+
     public function __construct(
         private StorageRepository $storageRepository,
         private ConnectionPool $connectionPool,
@@ -341,17 +346,47 @@ readonly class FileService
         }
     }
 
+    /**
+     * The public IP address to pin the connection to.
+     *
+     * The host has to be spelled plainly: cURL percent-decodes a host before it connects, so an encoded
+     * one would be checked and pinned under a name other than the one cURL resolves, unchecked.
+     */
     private function resolveAndValidateHost(string $host): string
     {
+        if (preg_match('/^[A-Za-z0-9._-]+$/D', $host) !== 1) {
+            throw new \RuntimeException(
+                'Invalid URL: the host may only contain letters, digits, dots, hyphens and underscores'
+                    . ' (write an international domain name in its xn-- form)',
+                1712002022,
+            );
+        }
+
         $resolvedIp = gethostbyname($host);
-        if (
-            $resolvedIp === $host
-            || filter_var($resolvedIp, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false
-        ) {
+        if (!$this->isPublicAddress($resolvedIp)) {
             throw new \RuntimeException('URL resolves to a private or reserved IP address', 1712002015);
         }
 
         return $resolvedIp;
+    }
+
+    /**
+     * False for anything but a public unicast IPv4 address, including a name that did not resolve.
+     *
+     * FILTER_FLAG_NO_PRIV_RANGE and FILTER_FLAG_NO_RES_RANGE alone accept shared address space
+     * (100.64.0.0/10, where some clouds keep their metadata service), and none of the flags covers
+     * multicast (224.0.0.0/4) or Azure's platform endpoint, which is a public address by allocation only.
+     */
+    private function isPublicAddress(string $ip): bool
+    {
+        $flags = FILTER_FLAG_IPV4 | FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE | FILTER_FLAG_GLOBAL_RANGE;
+        if (filter_var($ip, FILTER_VALIDATE_IP, $flags) === false || $ip === self::AZURE_PLATFORM_ADDRESS) {
+            return false;
+        }
+
+        $firstOctet = (int) explode('.', $ip)[0];
+
+        return $firstOctet < 224;
     }
 
     /** @return array{name: string, identifier: string} */

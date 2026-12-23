@@ -461,6 +461,54 @@ final class FileServiceTest extends TestCase
         $service->uploadFileFromUrl(1, '/', 'http://127.0.0.1/file.txt');
     }
 
+    /** cURL decodes the host before connecting, so the encoded name must not get as far as the DNS check. */
+    #[DataProvider('hostsNotSpelledPlainlyProvider')]
+    public function testUploadFileFromUrlRejectsHostNotSpelledPlainly(string $url): void
+    {
+        $service = $this->createService(storageRepository: $this->storageRepositoryAllowingUpload());
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionCode(1712002022);
+
+        $service->uploadFileFromUrl(1, '/', $url);
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function hostsNotSpelledPlainlyProvider(): iterable
+    {
+        yield 'encoded hyphen' => ['http://127%2d0-0-1.example.com/file.txt'];
+        yield 'encoded dot' => ['http://127%2e0.0.1/file.txt'];
+        yield 'encoded letter' => ['http://ex%61mple.com/file.txt'];
+        yield 'IPv6 literal' => ['http://[::1]/file.txt'];
+        yield 'non-ASCII' => ['http://exämple.com/file.txt'];
+    }
+
+    #[DataProvider('nonPublicAddressesProvider')]
+    public function testUploadFileFromUrlRejectsNonPublicAddress(string $ip): void
+    {
+        $service = $this->createService(storageRepository: $this->storageRepositoryAllowingUpload());
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionCode(1712002015);
+
+        $service->uploadFileFromUrl(1, '/', 'http://' . $ip . '/file.txt');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function nonPublicAddressesProvider(): iterable
+    {
+        yield 'private' => ['10.0.0.1'];
+        yield 'unspecified' => ['0.0.0.0'];
+        yield 'shared address space' => ['100.64.0.1'];
+        yield 'Alibaba Cloud metadata' => ['100.100.100.200'];
+        yield 'IETF protocol assignments' => ['192.0.0.192'];
+        yield 'benchmarking' => ['198.18.0.1'];
+        yield 'multicast' => ['224.0.0.1'];
+        yield 'multicast, upper end' => ['239.255.255.255'];
+        yield 'reserved' => ['240.0.0.1'];
+        yield 'Azure platform endpoint' => ['168.63.129.16'];
+    }
+
     public function testUploadFileFromUrlRejectsLinkLocalMetadataIp(): void
     {
         $service = $this->createService($this->storageRepositoryAllowingUpload());
