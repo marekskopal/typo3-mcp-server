@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace MarekSkopal\MsMcpServer\Tests\Unit\Middleware;
 
 use Doctrine\DBAL\Result;
+use MarekSkopal\MsMcpServer\Authentication\BackendAccessDeniedException;
+use MarekSkopal\MsMcpServer\Authentication\BackendAccessGuard;
 use MarekSkopal\MsMcpServer\Authentication\BackendUserBootstrap;
 use MarekSkopal\MsMcpServer\Middleware\McpServerMiddleware;
 use MarekSkopal\MsMcpServer\OAuth\AuthorizationService;
@@ -46,6 +48,7 @@ final class McpServerMiddlewareTest extends TestCase
         $middleware = new McpServerMiddleware(
             $this->createAuthorizationService(),
             $this->createStub(BackendUserBootstrap::class),
+            $this->createStub(BackendAccessGuard::class),
             $this->createStub(McpServerFactory::class),
             $this->createPathProvider(),
             $this->createStub(ResponseFactoryInterface::class),
@@ -76,6 +79,7 @@ final class McpServerMiddlewareTest extends TestCase
         $middleware = new McpServerMiddleware(
             $this->createAuthorizationService(),
             $this->createStub(BackendUserBootstrap::class),
+            $this->createStub(BackendAccessGuard::class),
             $this->createStub(McpServerFactory::class),
             $this->createPathProvider(),
             $responseFactory,
@@ -101,6 +105,7 @@ final class McpServerMiddlewareTest extends TestCase
         $middleware = new McpServerMiddleware(
             $this->createAuthorizationService(),
             $this->createStub(BackendUserBootstrap::class),
+            $this->createStub(BackendAccessGuard::class),
             $this->createStub(McpServerFactory::class),
             $this->createPathProvider('/typo3-mcp'),
             $this->createStub(ResponseFactoryInterface::class),
@@ -141,6 +146,7 @@ final class McpServerMiddlewareTest extends TestCase
         $middleware = new McpServerMiddleware(
             $this->createAuthorizationService(),
             $this->createStub(BackendUserBootstrap::class),
+            $this->createStub(BackendAccessGuard::class),
             $this->createStub(McpServerFactory::class),
             $this->createPathProvider(),
             $responseFactory,
@@ -206,6 +212,7 @@ final class McpServerMiddlewareTest extends TestCase
         $middleware = new McpServerMiddleware(
             $authorizationService,
             $this->createStub(BackendUserBootstrap::class),
+            $this->createStub(BackendAccessGuard::class),
             $this->createStub(McpServerFactory::class),
             $this->createPathProvider(),
             $responseFactory,
@@ -281,6 +288,7 @@ final class McpServerMiddlewareTest extends TestCase
         $middleware = new McpServerMiddleware(
             $authorizationService,
             $this->createStub(BackendUserBootstrap::class),
+            $this->createStub(BackendAccessGuard::class),
             $mcpServerFactory,
             $this->createPathProvider(),
             $responseFactory,
@@ -292,11 +300,100 @@ final class McpServerMiddlewareTest extends TestCase
         self::assertSame(400, $capturedStatus);
     }
 
+    public function testUserKeptOutOfTheBackendIsRefusedWithoutAReauthorizationChallenge(): void
+    {
+        $uri = $this->createStub(UriInterface::class);
+        $uri->method('getPath')->willReturn('/mcp');
+
+        $request = $this->createStub(ServerRequestInterface::class);
+        $request->method('getUri')->willReturn($uri);
+        $request->method('getMethod')->willReturn('POST');
+        $request->method('getServerParams')->willReturn([]);
+        $request->method('getHeaderLine')->willReturnCallback(
+            static fn(string $name): string => match ($name) {
+                'Authorization' => 'Bearer valid-token',
+                default => '',
+            },
+        );
+
+        $result = $this->createStub(Result::class);
+        $result->method('fetchAssociative')->willReturn(['be_user' => 1, 'access_token_expires' => time() + 9999, 'revoked' => 0]);
+
+        $expressionBuilder = $this->createStub(ExpressionBuilder::class);
+        $queryBuilder = $this->createStub(QueryBuilder::class);
+        $queryBuilder->method('select')->willReturnSelf();
+        $queryBuilder->method('from')->willReturnSelf();
+        $queryBuilder->method('where')->willReturnSelf();
+        $queryBuilder->method('expr')->willReturn($expressionBuilder);
+        $queryBuilder->method('createNamedParameter')->willReturn("'dummy'");
+        $queryBuilder->method('executeQuery')->willReturn($result);
+        $queryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
+
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
+
+        $authorizationService = new AuthorizationService(
+            $connectionPool,
+            new PkceVerifier(),
+            new ClientRepository($connectionPool),
+            $this->createStub(ExtensionConfiguration::class),
+        );
+
+        $stream = $this->createStub(StreamInterface::class);
+        $streamFactory = $this->createStub(StreamFactoryInterface::class);
+        $streamFactory->method('createStream')->willReturn($stream);
+
+        $capturedStatus = null;
+        $response = $this->createStub(ResponseInterface::class);
+        $headers = [];
+        $response->method('withHeader')->willReturnCallback(
+            function (string $name) use ($response, &$headers): ResponseInterface {
+                $headers[] = $name;
+
+                return $response;
+            },
+        );
+        $response->method('withBody')->willReturnSelf();
+        $responseFactory = $this->createStub(ResponseFactoryInterface::class);
+        $responseFactory->method('createResponse')->willReturnCallback(
+            function (int $status = 200) use ($response, &$capturedStatus): ResponseInterface {
+                $capturedStatus = $status;
+
+                return $response;
+            },
+        );
+
+        $mcpServerFactory = $this->createMock(McpServerFactory::class);
+        $mcpServerFactory->expects(self::never())->method('create');
+
+        $handler = $this->createMock(RequestHandlerInterface::class);
+        $handler->expects(self::never())->method('handle');
+
+        $backendAccessGuard = $this->createStub(BackendAccessGuard::class);
+        $backendAccessGuard->method('assertHttpAccess')->willThrowException(new BackendAccessDeniedException('Admins only', 403));
+
+        $middleware = new McpServerMiddleware(
+            $authorizationService,
+            $this->createStub(BackendUserBootstrap::class),
+            $backendAccessGuard,
+            $mcpServerFactory,
+            $this->createPathProvider(),
+            $responseFactory,
+            $streamFactory,
+        );
+
+        $middleware->process($request, $handler);
+
+        self::assertSame(403, $capturedStatus);
+        self::assertNotContains('WWW-Authenticate', $headers);
+    }
+
     public function testIsSessionNotFoundResponseDetectsSdkSessionExpired(): void
     {
         $middleware = new McpServerMiddleware(
             $this->createAuthorizationService(),
             $this->createStub(BackendUserBootstrap::class),
+            $this->createStub(BackendAccessGuard::class),
             $this->createStub(McpServerFactory::class),
             $this->createPathProvider(),
             $this->createStub(ResponseFactoryInterface::class),

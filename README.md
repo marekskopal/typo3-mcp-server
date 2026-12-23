@@ -264,6 +264,19 @@ HTTP transport uses **OAuth 2.1 with PKCE** (S256). Each token is linked to a ba
 
 The stdio transport does not require OAuth — the user is specified via the `--user` flag.
 
+### Closing the Backend
+
+MCP access follows TYPO3's own switches for closing the backend:
+
+| Switch | HTTP | stdio |
+|--------|------|-------|
+| `[BE][adminOnly] = 1` | administrators only (`403` for others) | refused |
+| `[BE][adminOnly] = 2` | administrators only (`403` for others) | allowed |
+| `[BE][adminOnly] = -1` | refused (`503`) | refused |
+| `backend:lock` (`LOCK_BACKEND` file) | refused (`503`) | allowed |
+
+The OAuth consent screen answers the same way, so nobody who is kept out can authorize a new client. Tokens stay valid and can be refreshed, and work again once the backend is open. stdio checks when the server starts, so a running one is not interrupted. `[BE][IPmaskList]` is not applied, because a hosted MCP client connects from its vendor's servers.
+
 ### OAuth Features
 
 - **Authorization Code flow with PKCE** — standard OAuth 2.1 for MCP clients

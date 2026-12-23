@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MarekSkopal\MsMcpServer\Middleware;
 
+use MarekSkopal\MsMcpServer\Authentication\BackendAccessDeniedException;
+use MarekSkopal\MsMcpServer\Authentication\BackendAccessGuard;
 use MarekSkopal\MsMcpServer\OAuth\AuthorizationService;
 use MarekSkopal\MsMcpServer\OAuth\AuthorizeParamsValidator;
 use MarekSkopal\MsMcpServer\OAuth\ClientRepository;
@@ -50,6 +52,7 @@ readonly class OAuthMiddleware implements MiddlewareInterface
         private McpPathProvider $pathProvider,
         private RateLimitService $rateLimitService,
         private DynamicRegistrationPolicy $registrationPolicy,
+        private BackendAccessGuard $backendAccessGuard,
         private ResponseFactoryInterface $responseFactory,
         private StreamFactoryInterface $streamFactory,
         private LoggerInterface $logger,
@@ -171,6 +174,11 @@ readonly class OAuthMiddleware implements MiddlewareInterface
             return $this->redirectToBackendLogin($request, $params);
         }
 
+        $refusal = $this->refuseWhileBackendIsClosed($request);
+        if ($refusal !== null) {
+            return $refusal;
+        }
+
         $username = $this->resolveBackendUsername($request);
 
         $clientId = is_string($params['client_id'] ?? null) ? $params['client_id'] : '';
@@ -233,6 +241,11 @@ readonly class OAuthMiddleware implements MiddlewareInterface
                 'error_description' => 'Backend session expired or not fully authenticated (MFA pending).'
                     . ' Please restart the authorization flow.',
             ]);
+        }
+
+        $refusal = $this->refuseWhileBackendIsClosed($request);
+        if ($refusal !== null) {
+            return $refusal;
         }
 
         $codeChallenge = (string) ($body['code_challenge'] ?? '');
@@ -468,6 +481,30 @@ readonly class OAuthMiddleware implements MiddlewareInterface
 
         // @phpstan-ignore method.internal
         return $beUser->isMfaSetupRequired();
+    }
+
+    /**
+     * An open backend session outlives `[BE][adminOnly]` and `backend:lock`: the backend refuses it on every
+     * request, but `BackendUserAuthentication::start()` does not. Without this check, a user who is kept out
+     * could still authorize a client and hold a token that works once the backend opens again.
+     */
+    private function refuseWhileBackendIsClosed(ServerRequestInterface $request): ?ResponseInterface
+    {
+        $beUser = $this->resolveBackendUser($request);
+        if ($beUser === null) {
+            return null;
+        }
+
+        try {
+            $this->backendAccessGuard->assertHttpAccess($beUser);
+        } catch (BackendAccessDeniedException $e) {
+            return $this->createJsonResponse($e->httpStatus, [
+                'error' => $e->httpStatus === 503 ? 'temporarily_unavailable' : 'access_denied',
+                'error_description' => $e->getMessage(),
+            ]);
+        }
+
+        return null;
     }
 
     private function resolveBackendUsername(ServerRequestInterface $request): string

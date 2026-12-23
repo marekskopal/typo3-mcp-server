@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace MarekSkopal\MsMcpServer\Tests\Unit\Middleware;
 
+use MarekSkopal\MsMcpServer\Authentication\BackendAccessDeniedException;
+use MarekSkopal\MsMcpServer\Authentication\BackendAccessGuard;
 use MarekSkopal\MsMcpServer\Middleware\OAuthMiddleware;
 use MarekSkopal\MsMcpServer\OAuth\AuthorizationService;
 use MarekSkopal\MsMcpServer\OAuth\AuthorizeParamsValidator;
@@ -1071,6 +1073,44 @@ final class OAuthMiddlewareTest extends TestCase
         self::assertSame($expectedResponse, $middleware->process($request, $handler));
     }
 
+    /** @return iterable<string, array{string, int, string}> */
+    public static function closedBackendProvider(): iterable
+    {
+        yield 'consent screen, admins only' => ['GET', 403, 'access_denied'];
+        yield 'consent screen, locked' => ['GET', 503, 'temporarily_unavailable'];
+        yield 'submit, admins only' => ['POST', 403, 'access_denied'];
+        yield 'submit, locked' => ['POST', 503, 'temporarily_unavailable'];
+    }
+
+    /** The backend session may still be open; it must not be enough to obtain a token. */
+    #[DataProvider('closedBackendProvider')]
+    public function testAuthorizeIsRefusedWhileTheBackendIsClosed(string $method, int $status, string $error): void
+    {
+        $beUser = $this->createStub(BackendUserAuthentication::class);
+        $beUser->method('getUserId')->willReturn(42);
+        $GLOBALS['BE_USER'] = $beUser;
+
+        $request = $this->createRequest('/mcp/oauth/authorize', $method);
+        $request->method('getQueryParams')->willReturn($this->validAuthorizeParams());
+        $request->method('getCookieParams')->willReturn(['mcp_csrf' => 'csrf']);
+        $request->method('getParsedBody')->willReturn(['csrf_token' => 'csrf'] + $this->validAuthorizeParams());
+
+        $authorizationService = $this->createMock(AuthorizationService::class);
+        $authorizationService->expects(self::never())->method('createAuthorizationCode');
+
+        $backendAccessGuard = $this->createStub(BackendAccessGuard::class);
+        $backendAccessGuard->method('assertHttpAccess')->willThrowException(new BackendAccessDeniedException('Closed', $status));
+
+        $this->createMiddlewareWithCapture(
+            clientRepository: $this->clientRepositoryAcceptingClient(),
+            authorizationService: $authorizationService,
+            backendAccessGuard: $backendAccessGuard,
+        )->process($request, $this->createStub(RequestHandlerInterface::class));
+
+        self::assertSame($status, $this->capturedStatusCode);
+        self::assertSame($error, $this->decodeCapturedBody()['error'] ?? null);
+    }
+
     private function createBackendUserRequiringMfaSetup(): BackendUserAuthentication
     {
         $beUser = $this->createStub(BackendUserAuthentication::class);
@@ -1266,6 +1306,7 @@ final class OAuthMiddlewareTest extends TestCase
             $this->createPathProvider($basePath),
             $this->createStub(RateLimitService::class),
             $this->registrationPolicy(enabled: true),
+            $this->createStub(BackendAccessGuard::class),
             $this->createStub(ResponseFactoryInterface::class),
             $this->createStub(StreamFactoryInterface::class),
             new NullLogger(),
@@ -1278,6 +1319,7 @@ final class OAuthMiddlewareTest extends TestCase
         ?AuthorizationService $authorizationService = null,
         string $basePath = '/mcp',
         bool $registrationEnabled = true,
+        ?BackendAccessGuard $backendAccessGuard = null,
     ): OAuthMiddleware {
         $stream = $this->createStub(StreamInterface::class);
 
@@ -1319,6 +1361,7 @@ final class OAuthMiddlewareTest extends TestCase
             $this->createPathProvider($basePath),
             $rateLimitService ?? $this->createStub(RateLimitService::class),
             $this->registrationPolicy($registrationEnabled),
+            $backendAccessGuard ?? $this->createStub(BackendAccessGuard::class),
             $responseFactory,
             $streamFactory,
             new NullLogger(),
