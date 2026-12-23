@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+- `workspace_stage_set` changes the stage. It reported success, but TYPO3 ignores the stage in a plain record update and resets it to "editing", so a version never became "ready to publish". The change now goes through the workspace command the backend uses, which also writes it to the record history and sends the workspace's stage notifications. Stage `-20`, described as "ready to review", is refused: in TYPO3 it stands for the act of publishing and is never stored.
+
 ## [1.7.0] - 2026-12-22
 
 ### Added

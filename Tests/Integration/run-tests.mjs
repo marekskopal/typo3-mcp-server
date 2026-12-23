@@ -1329,6 +1329,15 @@ class IntegrationTestRunner {
                     workspaceVersionUid: newVersion.uid,
                     stage: -10,
                 });
+                // Read back: the tool once reported success without changing the stage.
+                const stageOf = async () => (await this.callToolSafe('workspace_changes_list', { table: 'pages' }))
+                    ?.tables?.pages?.find(c => c.uid === newVersion.uid)?.stage;
+                const readyStage = await stageOf();
+                this.check('workspace_stage_set moves the version to "ready to publish"', readyStage === -10, `stage is ${readyStage}`);
+
+                await this.callToolSafe('workspace_stage_set', { table: 'pages', workspaceVersionUid: newVersion.uid, stage: 0 });
+                const editingStage = await stageOf();
+                this.check('workspace_stage_set moves the version back to editing', editingStage === 0, `stage is ${editingStage}`);
 
                 // workspace_publish: swap with live
                 await this.testTool('workspace_publish', { table: 'pages', workspaceVersionUid: newVersion.uid });
