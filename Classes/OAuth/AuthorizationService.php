@@ -235,6 +235,10 @@ readonly class AuthorizationService
             throw new \RuntimeException('Refresh token has been revoked', 1712100021);
         }
 
+        if ($familyExpires === 0) {
+            $familyExpires = $this->startFamilyLifetime($row['token_family']);
+        }
+
         return $this->issueTokenPair($clientId, (int) $row['be_user'], $row['token_family'], $familyExpires);
     }
 
@@ -243,6 +247,22 @@ readonly class AuthorizationService
     {
         $connection = $this->connectionPool->getConnectionForTable(self::TABLE);
         $connection->update(self::TABLE, ['revoked' => 1], ['be_user' => $beUserUid]);
+    }
+
+    /**
+     * Gives a grant from before the absolute lifetime was introduced one, counted from now. Without it such a
+     * grant would never end, and mcp:cleanup could not tell how long its rotated tokens have to be kept.
+     */
+    private function startFamilyLifetime(string $tokenFamily): int
+    {
+        $familyExpires = time() + $this->refreshTokenMaxLifetime;
+
+        if ($tokenFamily !== '') {
+            $connection = $this->connectionPool->getConnectionForTable(self::TABLE);
+            $connection->update(self::TABLE, ['family_expires' => $familyExpires], ['token_family' => $tokenFamily]);
+        }
+
+        return $familyExpires;
     }
 
     /** Revoke every active token in a family. No-op for legacy rows with an empty family. */

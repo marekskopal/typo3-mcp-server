@@ -24,10 +24,14 @@ class CleanupExpiredTokensCommand extends Command
 
     private const int DEFAULT_SESSION_LIFETIME = 86400;
 
+    private const int DEFAULT_ACCESS_TOKEN_LIFETIME = 3600;
+
     /** Purge dynamically-registered clients that never obtained an authorization after this age. */
     private const int UNUSED_CLIENT_LIFETIME = 2592000;
 
     private readonly int $sessionLifetime;
+
+    private readonly int $accessTokenLifetime;
 
     public function __construct(
         private readonly ConnectionPool $connectionPool,
@@ -41,6 +45,11 @@ class CleanupExpiredTokensCommand extends Command
         $sessionLifetime = is_array($config) ? ($config['sessionLifetime'] ?? null) : null;
         $resolved = is_numeric($sessionLifetime) ? (int) $sessionLifetime : self::DEFAULT_SESSION_LIFETIME;
         $this->sessionLifetime = $resolved > 0 ? $resolved : self::DEFAULT_SESSION_LIFETIME;
+
+        $accessTokenLifetime = is_array($config) ? ($config['accessTokenLifetime'] ?? null) : null;
+        $this->accessTokenLifetime = is_numeric($accessTokenLifetime)
+            ? max(0, (int) $accessTokenLifetime)
+            : self::DEFAULT_ACCESS_TOKEN_LIFETIME;
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -65,7 +74,7 @@ class CleanupExpiredTokensCommand extends Command
     }
 
     /**
-     * A revoked row stays until its token family has expired. AuthorizationService::refreshToken() recognises
+     * A revoked row stays until its token family has expired, and with it the last access token issued for it. AuthorizationService::refreshToken() recognises
      * a stolen token by finding the row of one that was already rotated; without the row the token is merely
      * unknown, and the family of whoever rotated it stays active. The family can outlive the refresh token of
      * a single row, because every rotation issues one with a new lifetime. Rows that never held a token (used
@@ -89,7 +98,7 @@ class CleanupExpiredTokensCommand extends Command
                         $queryBuilder->expr()->eq('revoked', $queryBuilder->createNamedParameter(1, ParameterType::INTEGER)),
                         $queryBuilder->expr()->lt(
                             'family_expires',
-                            $queryBuilder->createNamedParameter($now, ParameterType::INTEGER),
+                            $queryBuilder->createNamedParameter($now - $this->accessTokenLifetime, ParameterType::INTEGER),
                         ),
                         $queryBuilder->expr()->or(
                             $queryBuilder->expr()->gt(

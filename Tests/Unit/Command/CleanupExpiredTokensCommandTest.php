@@ -125,7 +125,11 @@ final class CleanupExpiredTokensCommandTest extends TestCase
         );
         $queryBuilder->method('expr')->willReturn($expressionBuilder);
         $queryBuilder->method('createNamedParameter')->willReturnCallback(
-            static fn (int|string $value): string => is_int($value) && $value > 1 ? 'now' : "'" . $value . "'",
+            static fn (int|string $value): string => match (true) {
+                !is_int($value) || $value <= 1 => "'" . $value . "'",
+                $value > time() - 1800 => 'now',
+                default => 'now-accessTokenLifetime',
+            },
         );
 
         $connection = $this->createStub(Connection::class);
@@ -142,7 +146,7 @@ final class CleanupExpiredTokensCommandTest extends TestCase
 
         $authorizations = str_replace(['(', ')'], '', $conditions[0] ?? '');
         self::assertStringContainsString(
-            "revoked = '1' AND family_expires < now AND family_expires > '0' OR refresh_token_expires < now",
+            "revoked = '1' AND family_expires < now-accessTokenLifetime AND family_expires > '0' OR refresh_token_expires < now",
             $authorizations,
         );
         self::assertStringContainsString(
