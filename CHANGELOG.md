@@ -15,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - MCP access follows `[BE][adminOnly]` and `backend:lock`. An editor's token kept working while the backend was restricted to administrators or locked for maintenance. Over HTTP a user who is kept out now gets `403`, and `503` while the backend is locked, on `/mcp` and on the consent screen, so an open backend session can no longer be used to authorize a new client either. Existing tokens stay valid. The stdio transport is unchanged: TYPO3 already refuses every CLI command while `adminOnly` is `1` or `-1`.
 
 ### Fixed
+- In a workspace, a moved record is listed once, at its new place and under its live UID. Lists, searches, counts, `pages_tree` and `file_reference_list` also returned it at its old place, and `pages_tree` showed a moved page without its subpages.
+- In a workspace, a record created at the bottom of a page stays on that page when the page's last record was moved away. It was created on the page that record had been moved to.
 - Search terms with a backslash, such as a PHP namespace, match in all search tools and in `file_search`.
 - `file_search` no longer returns files that TYPO3 has marked as missing.
 - `file_list` and `file_search` treat a negative `offset` as 0.

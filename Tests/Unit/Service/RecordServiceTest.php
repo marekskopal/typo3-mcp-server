@@ -1468,12 +1468,22 @@ final class RecordServiceTest extends TestCase
         $context->method('isLive')->willReturn(false);
         $context->method('isTableWorkspaceAware')->willReturn(true);
         $context->method('getCurrentWorkspaceId')->willReturn(1);
-        $context->method('overlayMany')->willReturnCallback(
-            static fn(string $table, array $rows): array => array_values(array_filter(
-                $rows,
-                static fn(array $row): bool => !in_array($row['uid'], $hiddenUids, true),
-            )),
-        );
+        $visible = static fn(string $table, array $rows): array => array_values(array_filter(
+            $rows,
+            static fn(array $row): bool => !in_array($row['uid'], $hiddenUids, true),
+        ));
+        $context->method('overlayMany')->willReturnCallback($visible);
+        $context->method('overlayList')->willReturnCallback(static function (string $table, array $rows) use ($visible): array {
+            $moved = array_filter(array_column($rows, 't3ver_oid'));
+            $listed = [];
+            foreach ($visible($table, $rows) as $row) {
+                if (!in_array($row['uid'], $moved, true)) {
+                    $listed[] = ['uid' => ($row['t3ver_oid'] ?? 0) ?: $row['uid']] + $row;
+                }
+            }
+
+            return $listed;
+        });
 
         return $context;
     }
@@ -1730,6 +1740,62 @@ final class RecordServiceTest extends TestCase
         self::assertSame(57, $uid);
         self::assertSame([['sorting', 'DESC'], ['uid', 'DESC']], $ordering);
         self::assertTrue($languageConstraint, 'translations must not count as a position of their own');
+    }
+
+    public function testFindExistingUidsAcceptsAMovedRecordByItsLiveUid(): void
+    {
+        $service = new RecordService(
+            // Only the move pointer is on a readable page.
+            $this->createOverlayConnectionPool([['uid' => 95, 't3ver_oid' => 88], ['uid' => 12, 't3ver_oid' => 0]]),
+            $this->createWorkspaceContext([]),
+            $this->createAllowingPermissionService(),
+            $this->createMmRelationResolver(),
+        );
+
+        self::assertSame([88, 12], $service->findExistingUids('tt_content', [88, 12, 40]));
+        self::assertSame([95], $service->findExistingUids('tt_content', [95]));
+    }
+
+    public function testFindByUidFallsBackToTheMovePointerInAWorkspace(): void
+    {
+        $result = $this->createStub(Result::class);
+        $result->method('fetchAssociative')->willReturn(false);
+        $result->method('fetchAllAssociative')->willReturn([['uid' => 95, 'title' => 'Moved', 't3ver_oid' => 88]]);
+
+        $queryBuilder = $this->createQueryBuilderStub();
+        foreach (['select', 'addSelect', 'from', 'where'] as $method) {
+            $queryBuilder->method($method)->willReturnSelf();
+        }
+        $queryBuilder->method('executeQuery')->willReturn($result);
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
+
+        $service = new RecordService(
+            $connectionPool,
+            $this->createWorkspaceContext([]),
+            $this->createAllowingPermissionService(),
+            $this->createMmRelationResolver(),
+        );
+
+        self::assertSame('Moved', $service->findByUid('tt_content', 88, ['uid', 'title'])['title'] ?? null);
+    }
+
+    public function testFindLastSortedUidSkipsARecordMovedAwayInTheWorkspace(): void
+    {
+        $GLOBALS['TCA']['tt_content'] = ['ctrl' => ['sortby' => 'sorting'], 'columns' => []];
+
+        try {
+            $service = new RecordService(
+                $this->createOverlayConnectionPool([['uid' => 57], ['uid' => 31]]),
+                $this->createWorkspaceContext([57]),
+                $this->createAllowingPermissionService(),
+                $this->createMmRelationResolver(),
+            );
+
+            self::assertSame(31, $service->findLastSortedUid('tt_content', 10));
+        } finally {
+            unset($GLOBALS['TCA']);
+        }
     }
 
     public function testFindLastSortedUidIsNullForATableWithoutSortField(): void
