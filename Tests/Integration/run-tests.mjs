@@ -383,6 +383,14 @@ class IntegrationTestRunner {
         this.check('record_search: plain-text term matches the label field',
             (plain?.total ?? 0) >= 1 && plain.records.every(r => String(r.title).includes('Integration Test')),
             `got ${JSON.stringify(plain?.records?.map(r => r.title))}`);
+        // LIKE reads a backslash as its escape character, so a namespace never matched.
+        const namespaced = await this.callToolSafe('content_create', {
+            pid: pageUid ?? 1, fields: JSON.stringify({ header: 'Vendor\\Package\\Thing', CType: 'text' }),
+        });
+        const found = await this.callToolSafe('content_search', { search: 'Vendor\\Package' });
+        this.check('content_search: a term with a backslash matches', found?.records?.map(r => r.uid).join() === String(namespaced?.uid),
+            `expected ${namespaced?.uid}, got ${JSON.stringify(found)?.slice(0, 200)}`);
+        await this.callToolSafe('content_delete', { uid: namespaced?.uid });
         // Equal values have no order of their own; paging must neither skip nor repeat a record.
         const ties = [];
         for (let i = 0; i < 7; i++) {
@@ -453,6 +461,13 @@ class IntegrationTestRunner {
         // File info & search
         await this.testTool('file_get_info', { fileIdentifier: '/mcp-int-test/test-file.txt' });
         await this.testTool('file_search', { namePattern: 'test-file' });
+        const first = (await this.callToolSafe('file_list', { directoryPath: '/', limit: 1 }));
+        const negative = (await this.callToolSafe('file_list', { directoryPath: '/', limit: 1, offset: -1 }));
+        this.check('file_list: a negative offset starts at the beginning',
+            first?.directories?.length === 1 && negative?.directories?.[0]?.identifier === first.directories[0].identifier,
+            `got ${JSON.stringify(negative?.directories)}`);
+        const negativeSearch = await this.callToolSafe('file_search', { namePattern: 'test-file', offset: -1 });
+        this.check('file_search: a negative offset starts at the beginning', negativeSearch?.files?.length > 0, `got ${JSON.stringify(negativeSearch)}`);
 
         // Copy (to a subdirectory so name doesn't conflict)
         await this.testTool('directory_create', { directoryName: 'sub', parentPath: '/mcp-int-test' });
