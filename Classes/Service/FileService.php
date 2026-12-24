@@ -567,7 +567,8 @@ readonly class FileService
 
     /**
      * LIKE ignores case and accents under the usual collations, so on its own it also finds a sibling
-     * such as `/Team/` for the mount `/team/`. Core compares the identifiers byte by byte.
+     * such as `/Team/` for the mount `/team/`. Core compares the identifiers byte by byte, in lower
+     * case when the storage is marked as case-insensitive.
      */
     private function buildMountCondition(ResourceStorage $storage, QueryBuilder $queryBuilder, string $mountIdentifier): string
     {
@@ -575,11 +576,13 @@ readonly class FileService
             'identifier',
             $queryBuilder->createNamedParameter(LikePattern::startsWith($queryBuilder, $mountIdentifier)),
         );
-        if (!$storage->usesCaseSensitiveIdentifiers()) {
-            return $like;
-        }
 
         $prefix = sprintf('SUBSTR(%s, 1, %d)', $queryBuilder->quoteIdentifier('identifier'), mb_strlen($mountIdentifier));
+        if (!$storage->usesCaseSensitiveIdentifiers()) {
+            $prefix = sprintf('LOWER(%s)', $prefix);
+            $mountIdentifier = mb_strtolower($mountIdentifier);
+        }
+
         $mount = $queryBuilder->createNamedParameter($mountIdentifier);
         if ($queryBuilder->getConnection()->getDatabasePlatform() instanceof AbstractMySQLPlatform) {
             // The other platforms compare text exactly.

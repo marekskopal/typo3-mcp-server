@@ -876,13 +876,14 @@ final class FileServiceTest extends TestCase
         }
     }
 
-    public function testSearchFilesComparesTheMountByteByByte(): void
+    #[DataProvider('mountConditionProvider')]
+    public function testSearchFilesComparesTheMountByteByByte(bool $caseSensitive, string $condition): void
     {
         $storage = $this->createStub(ResourceStorage::class);
         $storage->method('getEvaluatePermissions')->willReturn(true);
-        $storage->method('getFileMounts')->willReturn(['/user_upload/' => ['title' => 'User upload']]);
+        $storage->method('getFileMounts')->willReturn(['/User_upload/' => ['title' => 'User upload']]);
         $storage->method('checkUserActionPermission')->willReturn(true);
-        $storage->method('usesCaseSensitiveIdentifiers')->willReturn(true);
+        $storage->method('usesCaseSensitiveIdentifiers')->willReturn($caseSensitive);
 
         $backendUser = $this->createStub(BackendUserAuthentication::class);
         $backendUser->method('getFileStorages')->willReturn([7 => $storage]);
@@ -933,11 +934,23 @@ final class FileServiceTest extends TestCase
             $service = $this->createService(null, $connectionPool);
             $service->searchFiles(7, '', '', 20, 0);
 
-            $condition = "(LIKE AND CAST(SUBSTR(identifier, 1, 13) AS BINARY) = CAST('/user_upload/' AS BINARY))";
             self::assertSame([[$condition], [$condition]], $mountConditions);
         } finally {
             unset($GLOBALS['BE_USER']);
         }
+    }
+
+    /** @return iterable<string, array{bool, string}> */
+    public static function mountConditionProvider(): iterable
+    {
+        yield 'case-sensitive' => [
+            true,
+            "(LIKE AND CAST(SUBSTR(identifier, 1, 13) AS BINARY) = CAST('/User_upload/' AS BINARY))",
+        ];
+        yield 'case-insensitive' => [
+            false,
+            "(LIKE AND CAST(LOWER(SUBSTR(identifier, 1, 13)) AS BINARY) = CAST('/user_upload/' AS BINARY))",
+        ];
     }
 
     public function testSearchFilesReturnsEmptyWithoutPermissionToReadFolders(): void

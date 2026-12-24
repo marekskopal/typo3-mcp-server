@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Security
-- `file_search` keeps to the user's file mounts exactly. The comparison ignored case, so on a case-sensitive storage a user with a mount on `/team/` also found the names, paths and sizes of files in `/Team/`. A user without permission to read folders no longer finds any files, as in the backend.
+- `file_search` keeps to the user's file mounts exactly. The comparison ignored case and accents, so a user with a mount on `/team/` also found the names, paths and sizes of files in a separate folder `/Team/` or `/téam/`. A user without permission to read folders no longer finds any files, as in the backend.
 - Revoking a token always ends its whole grant. When the token had already been replaced by a refresh, the revoke endpoint and "Revoke" in the backend module reported success, but the tokens that replaced it kept working. A grant from before token families were introduced is covered from its next refresh on.
 - A revocation that runs at the same moment as a token refresh or a code exchange no longer misses the new tokens. Until now they could survive a password change, for example.
 - OAuth refuses a redirect URI whose host is a number that browsers turn into an IPv4 address, such as `https://3221226219/cb`, because the consent screen showed the number. Write the address as `192.0.2.235`.
