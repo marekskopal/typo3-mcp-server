@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace MarekSkopal\MsMcpServer\Tests\Unit\Service;
 
+use Doctrine\DBAL\Result;
 use MarekSkopal\MsMcpServer\Service\WorkspaceContextService;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\TestCase;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
+use TYPO3\CMS\Core\Database\ConnectionPool;
+use TYPO3\CMS\Core\Database\Query\Expression\ExpressionBuilder;
 use TYPO3\CMS\Core\Database\Query\QueryBuilder;
 use TYPO3\CMS\Core\Database\Query\Restriction\DeletedRestriction;
 use TYPO3\CMS\Core\Database\Query\Restriction\QueryRestrictionContainerInterface;
@@ -206,5 +209,50 @@ final class WorkspaceContextServiceTest extends TestCase
         $rows = (new WorkspaceContextService())->overlayList('pages', [['uid' => 95, 'title' => 'moved', 't3ver_oid' => 88]]);
 
         self::assertSame([['uid' => 88, '_ORIG_uid' => 95, 'title' => 'moved']], $rows);
+    }
+
+    public function testOverlayListAsksOnceForTheVersionsOfAllRows(): void
+    {
+        $GLOBALS['TCA'] = ['pages' => ['ctrl' => ['versioningWS' => true]]];
+
+        $beUser = $this->createStub(BackendUserAuthentication::class);
+        $beUser->workspace = 5;
+        $GLOBALS['BE_USER'] = $beUser;
+
+        $result = $this->createStub(Result::class);
+        $result->method('fetchAllAssociative')->willReturn([]);
+
+        $asked = [];
+        $expressionBuilder = $this->createStub(ExpressionBuilder::class);
+        $expressionBuilder->method('in')->willReturnCallback(static function (string $field, array $uids) use (&$asked): string {
+            $asked[$field] = $uids;
+
+            return '';
+        });
+
+        $restrictions = $this->createStub(QueryRestrictionContainerInterface::class);
+        $restrictions->method('removeAll')->willReturnSelf();
+        $queryBuilder = $this->createMock(QueryBuilder::class);
+        foreach (['select', 'from', 'where'] as $method) {
+            $queryBuilder->method($method)->willReturnSelf();
+        }
+        $queryBuilder->method('getRestrictions')->willReturn($restrictions);
+        $queryBuilder->method('expr')->willReturn($expressionBuilder);
+        $queryBuilder->expects(self::once())->method('executeQuery')->willReturn($result);
+
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
+        GeneralUtility::addInstance(ConnectionPool::class, $connectionPool);
+        GeneralUtility::addInstance(DeletedRestriction::class, $this->createStub(DeletedRestriction::class));
+
+        // None has a version, so no row needs a look at the database of its own.
+        $rows = (new WorkspaceContextService())->overlayList('pages', [
+            ['uid' => 1, 't3ver_oid' => 0],
+            ['uid' => 95, 't3ver_oid' => 88],
+            ['uid' => 2, 't3ver_oid' => 0],
+        ]);
+
+        self::assertSame([['uid' => 1], ['uid' => 88, '_ORIG_uid' => 95], ['uid' => 2]], $rows);
+        self::assertSame(['t3ver_oid' => [1, 2], 'uid' => [1, 2]], $asked);
     }
 }

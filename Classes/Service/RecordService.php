@@ -739,7 +739,8 @@ readonly class RecordService
         // A SQL COUNT cannot be workspace-overlaid, so in a non-live workspace it disagrees with
         // the row count search() returns for the same query. Count what survives the overlay.
         if ($this->overlayApplies($table)) {
-            $queryBuilder->select('*')->from($table);
+            // What the overlay needs. scanOverlaid() adds the column that tells a moved record.
+            $queryBuilder->select('uid', 'pid')->from($table);
         } else {
             $queryBuilder->count('uid')->from($table);
         }
