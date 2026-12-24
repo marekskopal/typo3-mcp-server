@@ -315,8 +315,9 @@ readonly class RecordService
      * findByPid(). There is no total, and $limit applies to all pages together.
      *
      * @param list<int> $pids
-     * @param list<string> $fields
-     * @return list<array<string, mixed>>
+     * @param list<string> $fields with `pid`
+     * @return array<int, list<array<string, mixed>>> by the page they were found on. The `pid` of a record
+     *     is not always that page: a version keeps its own when the live record is moved.
      */
     public function findByPids(string $table, array $pids, int $limit, array $fields): array
     {
@@ -356,11 +357,24 @@ readonly class RecordService
 
         $queryBuilder->addOrderBy('uid', 'ASC');
 
-        $records = $this->overlayApplies($table)
-            ? array_slice($this->scanOverlaid($queryBuilder, $table, $limit)['records'], 0, $limit)
-            : $this->withoutAliases($queryBuilder->setMaxResults($limit)->executeQuery()->fetchAllAssociative());
+        if ($this->overlayApplies($table)) {
+            $scan = $this->scanOverlaid($queryBuilder, $table, $limit);
+            $records = array_slice($scan['records'], 0, $limit);
+            $foundOn = $scan['pids'];
+        } else {
+            $records = $this->withoutAliases($queryBuilder->setMaxResults($limit)->executeQuery()->fetchAllAssociative());
+            $foundOn = array_column($records, 'pid');
+        }
 
-        return $this->presentMany($table, $this->mmRelationResolver->resolveMany($table, $records, $fields));
+        $recordsByPid = [];
+        foreach ($this->presentMany($table, $this->mmRelationResolver->resolveMany($table, $records, $fields)) as $index => $record) {
+            $pid = $foundOn[$index] ?? null;
+            if (is_numeric($pid)) {
+                $recordsByPid[(int) $pid][] = $record;
+            }
+        }
+
+        return $recordsByPid;
     }
 
     /**
@@ -815,13 +829,15 @@ readonly class RecordService
      * Reads windows of rows and overlays them until $needed overlaid rows are available or the
      * source is exhausted, capped at OVERLAY_SCAN_LIMIT rows read.
      *
-     * @return array{records: list<array<string, mixed>>, capped: bool}
+     * @return array{records: list<array<string, mixed>>, pids: list<mixed>, capped: bool} `pids` are the
+     *     selected pids the records were found under, which the overlay may replace
      */
     private function scanOverlaid(QueryBuilder $queryBuilder, string $table, int $needed, int $minWindow = 100): array
     {
         $queryBuilder->addSelect('t3ver_oid');
 
         $overlaid = [];
+        $pids = [];
         $read = 0;
         $window = min(max($needed, $minWindow), self::OVERLAY_SCAN_LIMIT);
 
@@ -833,23 +849,24 @@ readonly class RecordService
                 ->fetchAllAssociative();
 
             if ($rows === []) {
-                return ['records' => $overlaid, 'capped' => false];
+                return ['records' => $overlaid, 'pids' => $pids, 'capped' => false];
             }
 
             $read += count($rows);
             // Not a column: the overlay selects the keys of a row from the table.
             $rows = $this->withoutAliases($rows);
-            foreach ($this->workspaceContext->overlayList($table, $rows) as $row) {
+            foreach ($this->workspaceContext->overlayList($table, $rows) as $key => $row) {
                 $overlaid[] = $row;
+                $pids[] = $rows[$key]['pid'] ?? null;
             }
 
             // A short read means the source is exhausted, so what we have is everything.
             if (count($rows) < $window) {
-                return ['records' => $overlaid, 'capped' => false];
+                return ['records' => $overlaid, 'pids' => $pids, 'capped' => false];
             }
         }
 
-        return ['records' => $overlaid, 'capped' => count($overlaid) < $needed];
+        return ['records' => $overlaid, 'pids' => $pids, 'capped' => count($overlaid) < $needed];
     }
 
     /**
@@ -888,7 +905,7 @@ readonly class RecordService
             ->executeQuery()
             ->fetchAllAssociative();
 
-        return $this->workspaceContext->overlayList('sys_file_reference', $rows);
+        return array_values($this->workspaceContext->overlayList('sys_file_reference', $rows));
     }
 
     /**
@@ -932,7 +949,7 @@ readonly class RecordService
 
         if ($overlayApplies) {
             /** @var list<array<string, int|string>> $rows */
-            $rows = $this->workspaceContext->overlayList($table, $rows);
+            $rows = array_values($this->workspaceContext->overlayList($table, $rows));
         }
 
         return array_map(

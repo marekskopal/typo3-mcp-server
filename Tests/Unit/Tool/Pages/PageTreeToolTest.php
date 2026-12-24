@@ -148,11 +148,14 @@ final class PageTreeToolTest extends TestCase
                 $pages = [];
                 foreach ($pids as $pid) {
                     foreach ($children[$pid] ?? [] as $uid) {
-                        $pages[] = ['uid' => $uid, 'pid' => $pid, 'title' => 'Page ' . $uid];
+                        if ($limit-- > 0) {
+                            // A version keeps its pid when the live page is moved, so it can be another one.
+                            $pages[$pid][] = ['uid' => $uid, 'pid' => 77, 'title' => 'Page ' . $uid];
+                        }
                     }
                 }
 
-                return array_slice($pages, 0, $limit);
+                return $pages;
             },
         );
 

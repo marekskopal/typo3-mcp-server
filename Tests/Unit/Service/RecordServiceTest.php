@@ -1754,7 +1754,7 @@ final class RecordServiceTest extends TestCase
         try {
             $service = new RecordService($connectionPool, new WorkspaceContextService(), $this->createAllowingPermissionService(), $this->createMmRelationResolver());
 
-            self::assertSame([['uid' => 1, 'pid' => 9]], $service->findByPids('tt_content', [9, 4], 50, ['uid', 'pid']));
+            self::assertSame([9 => [['uid' => 1, 'pid' => 9]]], $service->findByPids('tt_content', [9, 4], 50, ['uid', 'pid']));
             self::assertSame([], $service->findByPids('tt_content', [], 50, ['uid', 'pid']));
         } finally {
             unset($GLOBALS['TCA']);

@@ -61,14 +61,10 @@ readonly class PageTreeTool
         $parents = [$pid];
 
         while ($parents !== []) {
-            $children += array_fill_keys($parents, []);
             // The pages come in the order buildTree() visits their parents, so those past the limit
             // would come after MAX_NODES others there too.
-            foreach ($this->recordService->findByPids('pages', $parents, self::MAX_NODES, $fields) as $page) {
-                /** @var int $parent */
-                $parent = $page['pid'];
-                $children[$parent][] = $page;
-            }
+            $children += $this->recordService->findByPids('pages', $parents, self::MAX_NODES, $fields)
+                + array_fill_keys($parents, []);
 
             $parents = [];
             $nodeCount = 0;

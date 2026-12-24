@@ -176,7 +176,7 @@ readonly class WorkspaceContextService
      * `_ORIG_uid` that of the version.
      *
      * @param list<array<string, mixed>> $rows with `t3ver_oid`, which is removed from the result
-     * @return list<array<string, mixed>>
+     * @return array<int, array<string, mixed>> under the keys of $rows
      */
     public function overlayList(string $table, array $rows): array
     {
@@ -185,7 +185,7 @@ readonly class WorkspaceContextService
         }
 
         $overlaid = [];
-        foreach ($rows as $row) {
+        foreach ($rows as $key => $row) {
             $liveUid = is_numeric($row['t3ver_oid'] ?? null) ? (int) $row['t3ver_oid'] : 0;
             // WorkspaceRestriction lets no other version through than a move pointer.
             $result = $liveUid > 0
@@ -196,7 +196,7 @@ readonly class WorkspaceContextService
             }
 
             unset($result['t3ver_oid']);
-            $overlaid[] = $result;
+            $overlaid[$key] = $result;
         }
 
         return $overlaid;
