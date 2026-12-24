@@ -109,8 +109,8 @@ readonly class WorkspaceContextService
 
     /**
      * The uid of the live record behind $uid: $uid itself for a record of its own, the original for a
-     * record moved in the current workspace, and null for any other version. Reads return a moved
-     * record on its new page under the uid of the version, so that one has to be accepted.
+     * record moved in the current workspace, and null for any other version. `_ORIG_uid` in a read
+     * names the version of a moved record, so that one has to be accepted.
      */
     public function resolveLiveUid(string $table, int $uid): ?int
     {
@@ -157,11 +157,53 @@ readonly class WorkspaceContextService
      */
     public function overlay(string $table, array $row): ?array
     {
+        return $this->overlayRow($table, $row, false);
+    }
+
+    /**
+     * overlayMany() for a query that selects by position or content rather than by uid. Such a query
+     * finds a moved record twice: the live row at the old place and the move pointer at the new one.
+     * Only the latter is kept, in the shape of any other overlaid row: `uid` is the live uid and
+     * `_ORIG_uid` that of the version.
+     *
+     * @param list<array<string, mixed>> $rows with `t3ver_oid`, which is removed from the result
+     * @return list<array<string, mixed>>
+     */
+    public function overlayList(string $table, array $rows): array
+    {
+        if ($this->isLive() || !$this->isTableWorkspaceAware($table)) {
+            return $rows;
+        }
+
+        $overlaid = [];
+        foreach ($rows as $row) {
+            $liveUid = is_numeric($row['t3ver_oid'] ?? null) ? (int) $row['t3ver_oid'] : 0;
+            // WorkspaceRestriction lets no other version through than a move pointer.
+            $result = $liveUid > 0
+                ? ['uid' => $liveUid, '_ORIG_uid' => $row['uid'] ?? null] + $row
+                : $this->overlayRow($table, $row, true);
+            if ($result === null) {
+                continue;
+            }
+
+            unset($result['t3ver_oid']);
+            $overlaid[] = $result;
+        }
+
+        return $overlaid;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>|null
+     */
+    private function overlayRow(string $table, array $row, bool $dropMoved): ?array
+    {
         if ($this->isLive() || !$this->isTableWorkspaceAware($table)) {
             return $row;
         }
 
-        BackendUtility::workspaceOL($table, $row, $this->getCurrentWorkspaceId());
+        BackendUtility::workspaceOL($table, $row, $this->getCurrentWorkspaceId(), $dropMoved);
 
         if (!is_array($row)) {
             return null;

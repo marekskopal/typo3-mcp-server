@@ -128,8 +128,7 @@ readonly class RecordService
             ->from($table)
             ->where($queryBuilder->expr()->eq('pid', $queryBuilder->createNamedParameter($pid, ParameterType::INTEGER)))
             ->orderBy($sortByField, 'DESC')
-            ->addOrderBy('uid', 'DESC')
-            ->setMaxResults(1);
+            ->addOrderBy('uid', 'DESC');
 
         $languageField = $this->tcaSchemaService->getTranslationConfig($table)['languageField'];
         if ($languageField !== null) {
@@ -139,7 +138,10 @@ readonly class RecordService
             ));
         }
 
-        $uid = $queryBuilder->executeQuery()->fetchOne();
+        // A record that was moved away still has its live row here. DataHandler would follow it to its new page.
+        $uid = $this->overlayApplies($table)
+            ? $this->scanOverlaid($queryBuilder, $table, 1, 10)['records'][0]['uid'] ?? null
+            : $queryBuilder->setMaxResults(1)->executeQuery()->fetchOne();
 
         return is_int($uid) || is_string($uid) ? (int) $uid : null;
     }
@@ -626,11 +628,13 @@ readonly class RecordService
      *
      * @return array{records: list<array<string, mixed>>, capped: bool}
      */
-    private function scanOverlaid(QueryBuilder $queryBuilder, string $table, int $needed): array
+    private function scanOverlaid(QueryBuilder $queryBuilder, string $table, int $needed, int $minWindow = 100): array
     {
+        $queryBuilder->addSelect('t3ver_oid');
+
         $overlaid = [];
         $read = 0;
-        $window = min(max($needed, 100), self::OVERLAY_SCAN_LIMIT);
+        $window = min(max($needed, $minWindow), self::OVERLAY_SCAN_LIMIT);
 
         while (count($overlaid) < $needed && $read < self::OVERLAY_SCAN_LIMIT) {
             $rows = (clone $queryBuilder)
@@ -644,7 +648,7 @@ readonly class RecordService
             }
 
             $read += count($rows);
-            foreach ($this->workspaceContext->overlayMany($table, $rows) as $row) {
+            foreach ($this->workspaceContext->overlayList($table, $rows) as $row) {
                 $overlaid[] = $row;
             }
 
@@ -678,8 +682,13 @@ readonly class RecordService
         $queryBuilder->getRestrictions()->removeAll();
         $this->workspaceContext->applyRestriction($queryBuilder, 'sys_file_reference');
 
+        $fields = ['uid', 'uid_local', 'title', 'description', 'alternative', 'link', 'crop', 'autoplay', 'sorting_foreign'];
+        if ($this->overlayApplies('sys_file_reference')) {
+            $fields[] = 't3ver_oid';
+        }
+
         $rows = $queryBuilder
-            ->select('uid', 'uid_local', 'title', 'description', 'alternative', 'link', 'crop', 'autoplay', 'sorting_foreign')
+            ->select(...$fields)
             ->from('sys_file_reference')
             ->where($queryBuilder->expr()->eq('uid_foreign', $queryBuilder->createNamedParameter($uid, ParameterType::INTEGER)))
             ->andWhere($queryBuilder->expr()->eq('tablenames', $queryBuilder->createNamedParameter($table)))
@@ -688,7 +697,7 @@ readonly class RecordService
             ->executeQuery()
             ->fetchAllAssociative();
 
-        return $this->workspaceContext->overlayMany('sys_file_reference', $rows);
+        return $this->workspaceContext->overlayList('sys_file_reference', $rows);
     }
 
     /**

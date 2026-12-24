@@ -1468,12 +1468,14 @@ final class RecordServiceTest extends TestCase
         $context->method('isLive')->willReturn(false);
         $context->method('isTableWorkspaceAware')->willReturn(true);
         $context->method('getCurrentWorkspaceId')->willReturn(1);
-        $context->method('overlayMany')->willReturnCallback(
-            static fn(string $table, array $rows): array => array_values(array_filter(
-                $rows,
-                static fn(array $row): bool => !in_array($row['uid'], $hiddenUids, true),
-            )),
-        );
+        foreach (['overlayMany', 'overlayList'] as $method) {
+            $context->method($method)->willReturnCallback(
+                static fn(string $table, array $rows): array => array_values(array_filter(
+                    $rows,
+                    static fn(array $row): bool => !in_array($row['uid'], $hiddenUids, true),
+                )),
+            );
+        }
 
         return $context;
     }
@@ -1730,6 +1732,24 @@ final class RecordServiceTest extends TestCase
         self::assertSame(57, $uid);
         self::assertSame([['sorting', 'DESC'], ['uid', 'DESC']], $ordering);
         self::assertTrue($languageConstraint, 'translations must not count as a position of their own');
+    }
+
+    public function testFindLastSortedUidSkipsARecordMovedAwayInTheWorkspace(): void
+    {
+        $GLOBALS['TCA']['tt_content'] = ['ctrl' => ['sortby' => 'sorting'], 'columns' => []];
+
+        try {
+            $service = new RecordService(
+                $this->createOverlayConnectionPool([['uid' => 57], ['uid' => 31]]),
+                $this->createWorkspaceContext([57]),
+                $this->createAllowingPermissionService(),
+                $this->createMmRelationResolver(),
+            );
+
+            self::assertSame(31, $service->findLastSortedUid('tt_content', 10));
+        } finally {
+            unset($GLOBALS['TCA']);
+        }
     }
 
     public function testFindLastSortedUidIsNullForATableWithoutSortField(): void

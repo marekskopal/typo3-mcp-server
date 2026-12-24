@@ -184,4 +184,27 @@ final class WorkspaceContextServiceTest extends TestCase
 
         self::assertSame($rows, $service->overlayMany('pages', $rows));
     }
+
+    public function testOverlayListReturnsRowsUnchangedInLiveContext(): void
+    {
+        $GLOBALS['TCA'] = ['pages' => ['ctrl' => ['versioningWS' => true]]];
+
+        $rows = [['uid' => 1], ['uid' => 2]];
+
+        self::assertSame($rows, (new WorkspaceContextService())->overlayList('pages', $rows));
+    }
+
+    public function testOverlayListReturnsAMovePointerUnderTheLiveUid(): void
+    {
+        $GLOBALS['TCA'] = ['pages' => ['ctrl' => ['versioningWS' => true]]];
+
+        $beUser = $this->createStub(BackendUserAuthentication::class);
+        $beUser->workspace = 5;
+        $GLOBALS['BE_USER'] = $beUser;
+
+        // Dropping the live row of the same record goes through core and is covered by the integration suite.
+        $rows = (new WorkspaceContextService())->overlayList('pages', [['uid' => 95, 'title' => 'moved', 't3ver_oid' => 88]]);
+
+        self::assertSame([['uid' => 88, '_ORIG_uid' => 95, 'title' => 'moved']], $rows);
+    }
 }
