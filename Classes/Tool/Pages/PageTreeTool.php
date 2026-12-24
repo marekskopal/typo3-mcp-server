@@ -42,27 +42,82 @@ readonly class PageTreeTool
             $fields[] = $transOrigPointerField;
         }
 
+        $children = $this->loadChildren($pid, $depth, $fields);
         $nodeCount = 0;
-        $tree = $this->buildTree($pid, $depth, $nodeCount, $fields);
+        $tree = $this->buildTree($pid, $depth, $nodeCount, $children);
 
         return new PageTreeResult($tree, $nodeCount);
     }
 
     /**
+     * The pages below $pid by the page they are on, loaded with one query per level.
+     *
      * @param list<string> $fields
+     * @return array<int, list<array<string, mixed>>>
+     */
+    private function loadChildren(int $pid, int $depth, array $fields): array
+    {
+        $children = [];
+        $parents = [$pid];
+
+        while ($parents !== []) {
+            $children += array_fill_keys($parents, []);
+            // The pages come in the order buildTree() visits their parents, so those past the limit
+            // would come after MAX_NODES others there too.
+            foreach ($this->recordService->findByPids('pages', $parents, self::MAX_NODES, $fields) as $page) {
+                /** @var int $parent */
+                $parent = $page['pid'];
+                $children[$parent][] = $page;
+            }
+
+            $parents = [];
+            $nodeCount = 0;
+            $this->collectUnloaded($pid, $depth, $nodeCount, $children, $parents);
+        }
+
+        return $children;
+    }
+
+    /**
+     * Walks the pages known so far like buildTree() does and notes those whose subpages it will need.
+     *
+     * @param array<int, list<array<string, mixed>>> $children
+     * @param list<int> $unloaded
+     */
+    private function collectUnloaded(int $pid, int $remainingDepth, int &$nodeCount, array $children, array &$unloaded): void
+    {
+        foreach ($children[$pid] as $page) {
+            $nodeCount++;
+            if ($nodeCount >= self::MAX_NODES) {
+                return;
+            }
+
+            if ($remainingDepth <= 1) {
+                continue;
+            }
+
+            /** @var int $uid */
+            $uid = $page['uid'];
+            if (isset($children[$uid])) {
+                $this->collectUnloaded($uid, $remainingDepth - 1, $nodeCount, $children, $unloaded);
+            } elseif (!in_array($uid, $unloaded, true)) {
+                $unloaded[] = $uid;
+            }
+        }
+    }
+
+    /**
+     * @param array<int, list<array<string, mixed>>> $children
      * @return list<array<string, mixed>>
      */
-    private function buildTree(int $pid, int $remainingDepth, int &$nodeCount, array $fields): array
+    private function buildTree(int $pid, int $remainingDepth, int &$nodeCount, array $children): array
     {
         if ($remainingDepth <= 0 || $nodeCount >= self::MAX_NODES) {
             return [];
         }
 
-        $result = $this->recordService->findByPid('pages', $pid, self::MAX_NODES, 0, $fields);
-
         $tree = [];
-        /** @var array<string, mixed> $page */
-        foreach ($result['records'] as $page) {
+        foreach ($children[$pid] ?? [] as $page) {
             if ($nodeCount >= self::MAX_NODES) {
                 break;
             }
@@ -71,7 +126,7 @@ readonly class PageTreeTool
 
             /** @var int $uid */
             $uid = $page['uid'];
-            $page['children'] = $this->buildTree($uid, $remainingDepth - 1, $nodeCount, $fields);
+            $page['children'] = $this->buildTree($uid, $remainingDepth - 1, $nodeCount, $children);
             $tree[] = $page;
         }
 

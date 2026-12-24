@@ -28,6 +28,8 @@ readonly class RecordService
 
     private const string LIVE_UID_ALIAS = 'mcp_live_uid';
 
+    private const string PID_POSITION_ALIAS = 'mcp_pid_position';
+
     public function __construct(
         private ConnectionPool $connectionPool,
         private WorkspaceContextService $workspaceContext,
@@ -306,6 +308,59 @@ readonly class RecordService
             'records' => $this->presentMany($table, $this->mmRelationResolver->resolveMany($table, $records, $fields)),
             'total' => (int) $totalResult,
         ];
+    }
+
+    /**
+     * The records on several pages in one query: page by page in the order given, each sorted like
+     * findByPid(). There is no total, and $limit applies to all pages together.
+     *
+     * @param list<int> $pids
+     * @param list<string> $fields
+     * @return list<array<string, mixed>>
+     */
+    public function findByPids(string $table, array $pids, int $limit, array $fields): array
+    {
+        $this->assertReadAccess($table);
+        $fields = $this->withUidForMMFields($table, $fields);
+
+        if ($pids === []) {
+            return [];
+        }
+
+        $queryBuilder = $this->connectionPool->getQueryBuilderForTable($table);
+        $queryBuilder->getRestrictions()->removeAll();
+        $this->workspaceContext->applyRestriction($queryBuilder, $table);
+
+        $positions = '';
+        foreach ($pids as $position => $pid) {
+            $positions .= sprintf(' WHEN %d THEN %d', $pid, $position);
+        }
+
+        $queryBuilder
+            ->select(...$fields)
+            ->addSelectLiteral(sprintf(
+                'CASE %s%s END AS %s',
+                $queryBuilder->quoteIdentifier('pid'),
+                $positions,
+                $queryBuilder->quoteIdentifier(self::PID_POSITION_ALIAS),
+            ))
+            ->from($table)
+            ->where($queryBuilder->expr()->in('pid', $queryBuilder->createNamedParameter($pids, ArrayParameterType::INTEGER)))
+            ->orderBy(self::PID_POSITION_ALIAS, 'ASC');
+        $this->applyPageReadConstraint($queryBuilder, $table, $this->overlayApplies($table));
+
+        $sortByField = $this->tcaSchemaService->getSortByField($table);
+        if ($sortByField !== null) {
+            $queryBuilder->addOrderBy($sortByField, 'ASC');
+        }
+
+        $queryBuilder->addOrderBy('uid', 'ASC');
+
+        $records = $this->overlayApplies($table)
+            ? array_slice($this->scanOverlaid($queryBuilder, $table, $limit)['records'], 0, $limit)
+            : $this->withoutAliases($queryBuilder->setMaxResults($limit)->executeQuery()->fetchAllAssociative());
+
+        return $this->presentMany($table, $this->mmRelationResolver->resolveMany($table, $records, $fields));
     }
 
     /**
@@ -704,6 +759,20 @@ readonly class RecordService
      * True when reads on $table go through a workspace overlay, i.e. rows can be dropped in PHP
      * after the query has already applied LIMIT/OFFSET.
      */
+
+    /**
+     * Drops the columns that were only selected to sort by them.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private function withoutAliases(array $rows): array
+    {
+        $aliases = [self::LIVE_UID_ALIAS => true, self::PID_POSITION_ALIAS => true];
+
+        return array_map(static fn (array $row): array => array_diff_key($row, $aliases), $rows);
+    }
+
     private function overlayApplies(string $table): bool
     {
         return !$this->workspaceContext->isLive() && $this->workspaceContext->isTableWorkspaceAware($table);
@@ -769,7 +838,7 @@ readonly class RecordService
 
             $read += count($rows);
             // Not a column: the overlay selects the keys of a row from the table.
-            $rows = array_map(static fn (array $row): array => array_diff_key($row, [self::LIVE_UID_ALIAS => true]), $rows);
+            $rows = $this->withoutAliases($rows);
             foreach ($this->workspaceContext->overlayList($table, $rows) as $row) {
                 $overlaid[] = $row;
             }

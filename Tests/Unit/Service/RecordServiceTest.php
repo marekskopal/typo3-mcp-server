@@ -1721,6 +1721,48 @@ final class RecordServiceTest extends TestCase
         self::assertTrue($languageConstraint, 'translations must not count as a position of their own');
     }
 
+    public function testFindByPidsOrdersByTheGivenPages(): void
+    {
+        $GLOBALS['TCA']['tt_content'] = ['ctrl' => ['sortby' => 'sorting'], 'columns' => []];
+
+        $result = $this->createStub(Result::class);
+        $result->method('fetchAllAssociative')->willReturn([['uid' => 1, 'pid' => 9, 'mcp_pid_position' => 0]]);
+
+        $orders = [];
+        $queryBuilder = $this->createMock(QueryBuilder::class);
+        foreach (['select', 'from', 'where'] as $method) {
+            $queryBuilder->method($method)->willReturnSelf();
+        }
+        foreach (['orderBy', 'addOrderBy'] as $method) {
+            $queryBuilder->method($method)->willReturnCallback(static function (string $field) use (&$orders, $queryBuilder): QueryBuilder {
+                $orders[] = $field;
+
+                return $queryBuilder;
+            });
+        }
+        $queryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
+        $queryBuilder->method('expr')->willReturn($this->createStub(ExpressionBuilder::class));
+        $queryBuilder->method('quoteIdentifier')->willReturnArgument(0);
+        $queryBuilder->method('executeQuery')->willReturn($result);
+        $queryBuilder->expects(self::once())->method('addSelectLiteral')
+            ->with('CASE pid WHEN 9 THEN 0 WHEN 4 THEN 1 END AS mcp_pid_position')->willReturnSelf();
+        $queryBuilder->expects(self::once())->method('setMaxResults')->with(50)->willReturnSelf();
+
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
+
+        try {
+            $service = new RecordService($connectionPool, new WorkspaceContextService(), $this->createAllowingPermissionService(), $this->createMmRelationResolver());
+
+            self::assertSame([['uid' => 1, 'pid' => 9]], $service->findByPids('tt_content', [9, 4], 50, ['uid', 'pid']));
+            self::assertSame([], $service->findByPids('tt_content', [], 50, ['uid', 'pid']));
+        } finally {
+            unset($GLOBALS['TCA']);
+        }
+
+        self::assertSame(['mcp_pid_position', 'sorting', 'uid'], $orders);
+    }
+
     public function testFindExistingUidsAcceptsAMovedRecordByItsLiveUid(): void
     {
         $service = new RecordService(
