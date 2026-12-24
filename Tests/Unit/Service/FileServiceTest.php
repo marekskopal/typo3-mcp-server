@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MarekSkopal\MsMcpServer\Tests\Unit\Service;
 
+use Doctrine\DBAL\Platforms\MariaDBPlatform;
 use Doctrine\DBAL\Result;
 use MarekSkopal\MsMcpServer\Service\FileService;
 use MarekSkopal\MsMcpServer\Service\StoragePermissionService;
@@ -11,7 +12,9 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
+use TYPO3\CMS\Core\Database\Connection;
 use TYPO3\CMS\Core\Database\ConnectionPool;
+use TYPO3\CMS\Core\Database\Query\Expression\CompositeExpression;
 use TYPO3\CMS\Core\Database\Query\Expression\ExpressionBuilder;
 use TYPO3\CMS\Core\Database\Query\QueryBuilder;
 use TYPO3\CMS\Core\Database\Query\Restriction\QueryRestrictionContainerInterface;
@@ -818,6 +821,7 @@ final class FileServiceTest extends TestCase
         $storage = $this->createStub(ResourceStorage::class);
         $storage->method('getEvaluatePermissions')->willReturn(true);
         $storage->method('getFileMounts')->willReturn(['/user_upload/' => ['title' => 'User upload']]);
+        $storage->method('checkUserActionPermission')->willReturn(true);
 
         $backendUser = $this->createStub(BackendUserAuthentication::class);
         $backendUser->method('getFileStorages')->willReturn([7 => $storage]);
@@ -867,6 +871,104 @@ final class FileServiceTest extends TestCase
                 $likeConditions,
                 static fn(array $condition): bool => $condition[0] === 'identifier',
             ));
+        } finally {
+            unset($GLOBALS['BE_USER']);
+        }
+    }
+
+    public function testSearchFilesComparesTheMountByteByByte(): void
+    {
+        $storage = $this->createStub(ResourceStorage::class);
+        $storage->method('getEvaluatePermissions')->willReturn(true);
+        $storage->method('getFileMounts')->willReturn(['/user_upload/' => ['title' => 'User upload']]);
+        $storage->method('checkUserActionPermission')->willReturn(true);
+        $storage->method('usesCaseSensitiveIdentifiers')->willReturn(true);
+
+        $backendUser = $this->createStub(BackendUserAuthentication::class);
+        $backendUser->method('getFileStorages')->willReturn([7 => $storage]);
+        $GLOBALS['BE_USER'] = $backendUser;
+
+        try {
+            $mountConditions = [];
+
+            $expressionBuilder = $this->createStub(ExpressionBuilder::class);
+            $expressionBuilder->method('like')->willReturn('LIKE');
+            $expressionBuilder->method('or')->willReturnCallback(
+                static function (string ...$parts) use (&$mountConditions): CompositeExpression {
+                    $mountConditions[] = $parts;
+
+                    return CompositeExpression::or(...$parts);
+                },
+            );
+
+            $dbResult = $this->createStub(Result::class);
+            $dbResult->method('fetchOne')->willReturn(0);
+            $dbResult->method('fetchAllAssociative')->willReturn([]);
+
+            $queryBuilder = $this->createStub(QueryBuilder::class);
+            $queryBuilder->method('select')->willReturnSelf();
+            $queryBuilder->method('count')->willReturnSelf();
+            $queryBuilder->method('from')->willReturnSelf();
+            $queryBuilder->method('andWhere')->willReturnSelf();
+            $queryBuilder->method('setMaxResults')->willReturnSelf();
+            $queryBuilder->method('setFirstResult')->willReturnSelf();
+            $queryBuilder->method('orderBy')->willReturnSelf();
+            $queryBuilder->method('addOrderBy')->willReturnSelf();
+            $queryBuilder->method('expr')->willReturn($expressionBuilder);
+            $queryBuilder->method('createNamedParameter')
+                ->willReturnCallback(static fn(mixed $value): string => "'" . $value . "'");
+            $queryBuilder->method('escapeLikeWildcards')
+                ->willReturnCallback(static fn(string $value): string => $value);
+            $queryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
+            $queryBuilder->method('executeQuery')->willReturn($dbResult);
+
+            $queryBuilder->method('quoteIdentifier')->willReturnArgument(0);
+            $connection = $this->createStub(Connection::class);
+            $connection->method('getDatabasePlatform')->willReturn(new MariaDBPlatform());
+            $queryBuilder->method('getConnection')->willReturn($connection);
+
+            $connectionPool = $this->createStub(ConnectionPool::class);
+            $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
+
+            $service = $this->createService(null, $connectionPool);
+            $service->searchFiles(7, '', '', 20, 0);
+
+            $condition = "(LIKE AND CAST(SUBSTR(identifier, 1, 13) AS BINARY) = CAST('/user_upload/' AS BINARY))";
+            self::assertSame([[$condition], [$condition]], $mountConditions);
+        } finally {
+            unset($GLOBALS['BE_USER']);
+        }
+    }
+
+    public function testSearchFilesReturnsEmptyWithoutPermissionToReadFolders(): void
+    {
+        $storage = $this->createStub(ResourceStorage::class);
+        $storage->method('getEvaluatePermissions')->willReturn(true);
+        $storage->method('getFileMounts')->willReturn(['/user_upload/' => ['title' => 'User upload']]);
+        $storage->method('checkUserActionPermission')->willReturn(false);
+
+        $backendUser = $this->createStub(BackendUserAuthentication::class);
+        $backendUser->method('getFileStorages')->willReturn([7 => $storage]);
+        $GLOBALS['BE_USER'] = $backendUser;
+
+        try {
+            $queryBuilder = $this->createStub(QueryBuilder::class);
+            $queryBuilder->method('select')->willReturnSelf();
+            $queryBuilder->method('count')->willReturnSelf();
+            $queryBuilder->method('from')->willReturnSelf();
+            $queryBuilder->method('andWhere')->willReturnSelf();
+            $queryBuilder->method('expr')->willReturn($this->createStub(ExpressionBuilder::class));
+            $queryBuilder->method('createNamedParameter')->willReturn("'x'");
+            $queryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
+
+            $connectionPool = $this->createStub(ConnectionPool::class);
+            $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
+
+            $service = $this->createService(null, $connectionPool);
+            $result = $service->searchFiles(7, '', '', 20, 0);
+
+            self::assertSame([], $result['files']);
+            self::assertSame(0, $result['total']);
         } finally {
             unset($GLOBALS['BE_USER']);
         }

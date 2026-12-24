@@ -6,8 +6,10 @@ namespace MarekSkopal\MsMcpServer\Service;
 
 use CurlHandle;
 use Doctrine\DBAL\ParameterType;
+use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
 use TYPO3\CMS\Core\Database\ConnectionPool;
+use TYPO3\CMS\Core\Database\Query\QueryBuilder;
 use TYPO3\CMS\Core\Resource\File;
 use TYPO3\CMS\Core\Resource\Folder;
 use TYPO3\CMS\Core\Resource\ResourceStorage;
@@ -495,16 +497,14 @@ readonly class FileService
         // no filemounts, nothing in the storage is reachable — return empty rather than everything.
         if ($storage->getEvaluatePermissions()) {
             $mountIdentifiers = array_map(strval(...), array_keys($storage->getFileMounts()));
-            if ($mountIdentifiers === []) {
+            // Reading folders is what core asks for in its own file list and search.
+            if ($mountIdentifiers === [] || !$storage->checkUserActionPermission('read', 'Folder')) {
                 return ['files' => [], 'total' => 0];
             }
 
             foreach ([$queryBuilder, $countQueryBuilder] as $builder) {
                 $mountConditions = array_map(
-                    static fn(string $mountIdentifier): string => $builder->expr()->like(
-                        'identifier',
-                        $builder->createNamedParameter(LikePattern::startsWith($builder, $mountIdentifier)),
-                    ),
+                    fn (string $mountIdentifier): string => $this->buildMountCondition($storage, $builder, $mountIdentifier),
                     $mountIdentifiers,
                 );
                 $builder->andWhere($builder->expr()->or(...$mountConditions));
@@ -563,6 +563,30 @@ readonly class FileService
             'files' => $files,
             'total' => (int) $totalResult,
         ];
+    }
+
+    /**
+     * LIKE ignores case and accents under the usual collations, so on its own it also finds a sibling
+     * such as `/Team/` for the mount `/team/`. Core compares the identifiers byte by byte.
+     */
+    private function buildMountCondition(ResourceStorage $storage, QueryBuilder $queryBuilder, string $mountIdentifier): string
+    {
+        $like = $queryBuilder->expr()->like(
+            'identifier',
+            $queryBuilder->createNamedParameter(LikePattern::startsWith($queryBuilder, $mountIdentifier)),
+        );
+        if (!$storage->usesCaseSensitiveIdentifiers()) {
+            return $like;
+        }
+
+        $prefix = sprintf('SUBSTR(%s, 1, %d)', $queryBuilder->quoteIdentifier('identifier'), mb_strlen($mountIdentifier));
+        $mount = $queryBuilder->createNamedParameter($mountIdentifier);
+        if ($queryBuilder->getConnection()->getDatabasePlatform() instanceof AbstractMySQLPlatform) {
+            // The other platforms compare text exactly.
+            [$prefix, $mount] = [sprintf('CAST(%s AS BINARY)', $prefix), sprintf('CAST(%s AS BINARY)', $mount)];
+        }
+
+        return sprintf('(%s AND %s = %s)', $like, $prefix, $mount);
     }
 
     /**
