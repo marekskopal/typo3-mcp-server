@@ -215,12 +215,13 @@ readonly class DataHandlerService
      */
     public function moveRecords(string $table, array $uids, int $target): void
     {
+        $sortByField = $this->tcaSchemaService->getSortByField($table);
         if (
-            !$this->workspaceContext->isLive()
+            $sortByField !== null
+            && !$this->workspaceContext->isLive()
             && $this->workspaceContext->isTableWorkspaceAware($table)
-            && $this->tcaSchemaService->getSortByField($table) !== null
         ) {
-            $this->moveRecordsInWorkspace($table, $uids, $target);
+            $this->moveRecordsInWorkspace($table, $uids, $target, $sortByField);
 
             return;
         }
@@ -242,16 +243,32 @@ readonly class DataHandlerService
      *
      * @param list<int> $uids
      */
-    private function moveRecordsInWorkspace(string $table, array $uids, int $target): void
+    private function moveRecordsInWorkspace(string $table, array $uids, int $target, string $sortByField): void
     {
+        // A moved record can be named by its live uid or by that of its version.
+        $liveUid = fn (int $uid): int => $this->workspaceContext->resolveLiveUid($table, $uid) ?? $uid;
+        $uids = array_unique(array_map($liveUid, $uids));
+        if ($target < 0) {
+            // The record the others are placed after stays where it is, as in the live workspace.
+            $uids = array_diff($uids, [$liveUid(-$target)]);
+        }
+
         $failures = [];
-        // The record the others are placed after stays where it is, as in the live workspace.
-        foreach (array_diff($uids, [-$target]) as $uid) {
+        foreach ($uids as $uid) {
+            $before = $this->workspaceContext->findPlacement($table, $uid, $sortByField);
+            $moved = true;
+
             try {
                 $this->moveRecord($table, $uid, $target);
-                $target = -$uid;
             } catch (ToolCallException $e) {
                 $failures[] = $e;
+                // The error can be about a translation or a child that moves along with the record.
+                $moved = $this->workspaceContext->findPlacement($table, $uid, $sortByField) !== $before;
+            }
+
+            // Only a record that is at the target can lead the next one there.
+            if ($moved && !$this->workspaceContext->isPageTranslation($table, $uid)) {
+                $target = -$uid;
             }
         }
 

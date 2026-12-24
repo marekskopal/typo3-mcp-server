@@ -1087,6 +1087,19 @@ class IntegrationTestRunner {
             await this.testBatchMoveOrder('live record in workspace', livePage,
                 async () => await this.callTool('workspace_switch', { workspaceId: workspace.uid }));
 
+            // Core keeps a translated page at its default-language page, so the next page must not follow it.
+            await this.callTool('workspace_switch', { workspaceId: 0 });
+            const [from, to] = [await createPage('WS Move From'), await createPage('WS Move To')];
+            pages.push(from, to);
+            const [first, second, third] = [await createPage('p1', from), await createPage('p2', from), await createPage('p3', from)];
+            const { uid: firstTranslated } = await this.callTool('record_translate', { table: 'pages', uid: first, targetLanguageId: 1 });
+            await this.callTool('workspace_switch', { workspaceId: workspace.uid });
+            await this.callTool('record_move_batch', {
+                tableName: 'pages', uids: `${firstTranslated},${second},${third}`, targetPid: to,
+            });
+            const arrived = (await this.callTool('pages_list', { pid: to })).records.map(r => r.title).join(',');
+            this.check('record_move_batch (workspace): pages after a page translation reach the target', arrived === 'p2,p3', `got ${arrived}`);
+
             await this.callTool('content_delete', { uid: twice });
             const twiceError = await refusal('content_delete', { uid: twice });
             this.check('workspace delete: a second delete does not restore the record',
