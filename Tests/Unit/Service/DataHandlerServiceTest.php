@@ -341,6 +341,39 @@ final class DataHandlerServiceTest extends TestCase
         self::assertSame(['tt_content' => [20 => ['move' => -5], 10 => ['move' => -5], 30 => ['move' => -5]]], $commands);
     }
 
+    public function testMoveRecordsInWorkspacePlacesEachRecordAfterThePreviousOne(): void
+    {
+        $GLOBALS['TCA']['tt_content']['ctrl']['sortby'] = 'sorting';
+        $this->expectMove(30, 7);
+        // Refused: the next record follows the last one that was moved.
+        $this->expectMove(10, -30, ['Attempt to move record without permission']);
+        $this->expectMove(20, -30);
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('while moving tt_content:10');
+
+        $this->createService(workspaceContext: $this->workspace([]))->moveRecords('tt_content', [30, 10, 20], 7);
+    }
+
+    public function testMoveRecordsInWorkspaceLeavesTheAnchorInPlace(): void
+    {
+        $GLOBALS['TCA']['tt_content']['ctrl']['sortby'] = 'sorting';
+        $this->expectMove(30, -10);
+        $this->expectMove(20, -30);
+
+        $this->createService(workspaceContext: $this->workspace([]))->moveRecords('tt_content', [30, 10, 20], -10);
+    }
+
+    /** @param list<string> $errors */
+    private function expectMove(int $uid, int $target, array $errors = []): void
+    {
+        $dataHandler = $this->createMock(DataHandler::class);
+        $dataHandler->expects(self::once())->method('start')->with([], ['tt_content' => [$uid => ['move' => $target]]]);
+        $dataHandler->expects(self::once())->method('process_cmdmap');
+        $dataHandler->errorLog = $errors;
+        GeneralUtility::addInstance(DataHandler::class, $dataHandler);
+    }
+
     private function expectTransaction(): void
     {
         $connection = $this->createMock(Connection::class);

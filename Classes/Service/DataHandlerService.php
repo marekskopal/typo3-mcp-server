@@ -171,17 +171,7 @@ readonly class DataHandlerService
                 }
             }
 
-            if (count($failures) > 1) {
-                throw new ToolCallException(
-                    implode(' | ', array_map(static fn (ToolCallException $e): string => $e->getMessage(), $failures)),
-                    1712000021,
-                    $failures[0],
-                );
-            }
-
-            if ($failures !== []) {
-                throw $failures[0];
-            }
+            $this->throwFailures($failures);
 
             return;
         }
@@ -225,6 +215,16 @@ readonly class DataHandlerService
      */
     public function moveRecords(string $table, array $uids, int $target): void
     {
+        if (
+            !$this->workspaceContext->isLive()
+            && $this->workspaceContext->isTableWorkspaceAware($table)
+            && $this->tcaSchemaService->getSortByField($table) !== null
+        ) {
+            $this->moveRecordsInWorkspace($table, $uids, $target);
+
+            return;
+        }
+
         $cmdmap = [];
         foreach (array_reverse($uids) as $uid) {
             $cmdmap[$uid] = ['move' => $target];
@@ -233,6 +233,45 @@ readonly class DataHandlerService
         $dataHandler = GeneralUtility::makeInstance(DataHandler::class);
         $dataHandler->start([], [$table => $cmdmap]);
         $this->processCmdmap($dataHandler, sprintf('moving %d %s records', count($uids), $table), $table, null);
+    }
+
+    /**
+     * Here every record goes after the previous one. Each move to one and the same target halves the
+     * sorting gap there, and once it is used up (after about eight records) core makes room by
+     * shifting the live rows only, not the versions moved before: the next record lands behind them.
+     *
+     * @param list<int> $uids
+     */
+    private function moveRecordsInWorkspace(string $table, array $uids, int $target): void
+    {
+        $failures = [];
+        // The record the others are placed after stays where it is, as in the live workspace.
+        foreach (array_diff($uids, [-$target]) as $uid) {
+            try {
+                $this->moveRecord($table, $uid, $target);
+                $target = -$uid;
+            } catch (ToolCallException $e) {
+                $failures[] = $e;
+            }
+        }
+
+        $this->throwFailures($failures);
+    }
+
+    /** @param list<ToolCallException> $failures */
+    private function throwFailures(array $failures): void
+    {
+        if (count($failures) > 1) {
+            throw new ToolCallException(
+                implode(' | ', array_map(static fn (ToolCallException $e): string => $e->getMessage(), $failures)),
+                1712000021,
+                $failures[0],
+            );
+        }
+
+        if ($failures !== []) {
+            throw $failures[0];
+        }
     }
 
     public function deleteRecord(string $table, int $uid): void

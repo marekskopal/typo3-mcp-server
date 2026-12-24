@@ -733,20 +733,36 @@ class IntegrationTestRunner {
                 const args = { pid, fields: JSON.stringify({ header, CType: 'text' }) };
                 uids.push((await this.callTool('content_create', args)).uid);
             }
+            const many = { targetPid: [], afterUid: [] };
+            for (const [target, headers] of [['targetPid', 'LKJIHGFEDCBA'], ['afterUid', 'WVUTSRQPONMX']]) {
+                for (const header of headers) {
+                    const args = { pid, fields: JSON.stringify({ header, CType: 'text' }) };
+                    many[target].unshift({ header, uid: (await this.callTool('content_create', args)).uid });
+                }
+            }
+            many.anchor = uids[0];
             await afterCreate();
             const [a, b, c, d] = uids;
             // In a workspace the list repeats a moved live record at its old position, further down here.
             const order = async () =>
-                [...new Set((await this.callTool('content_list', { pid })).records.map(r => r.header))].join('');
+                [...new Set((await this.callTool('content_list', { pid, limit: 100 })).records.map(r => r.header))].join('');
             const move = async (args) => await this.callTool('record_move_batch', { tableName: 'tt_content', ...args });
 
             await move({ uids: `${d},${b},${c}`, targetPid: pid });
-            const top = await order();
+            const top = (await order()).slice(0, 4);
             this.check(`record_move_batch (${label}): targetPid keeps the given order`, top === 'dbca', `expected dbca, got ${top}`);
 
             await move({ uids: `${c},${d}`, afterUid: a });
-            const after = await order();
+            const after = (await order()).slice(0, 4);
             this.check(`record_move_batch (${label}): afterUid keeps the given order`, after === 'bacd', `expected bacd, got ${after}`);
+
+            // More records than fit into one sorting gap (256, halved by every move).
+            for (const [target, args] of [['targetPid', { targetPid: pid }], ['afterUid', { afterUid: many.anchor }]]) {
+                await move({ uids: many[target].map(r => r.uid).join(','), ...args });
+                const expected = many[target].map(r => r.header).join('');
+                const got = [...await order()].filter(h => expected.includes(h)).join('');
+                this.check(`record_move_batch (${label}): ${target} keeps the order of 12 records`, got === expected, `expected ${expected}, got ${got}`);
+            }
         } catch (e) {
             this.failed.push({ tool: `record_move_batch order (${label})`, error: e.message });
             fail(`record_move_batch order (${label})`, e.message);
