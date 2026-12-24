@@ -71,6 +71,15 @@ readonly class WorkspaceContextService
         return is_numeric($state) ? VersionState::tryFrom((int) $state) : null;
     }
 
+    /** The uid of the version the current workspace holds for a record given by its live uid, if any. */
+    public function findVersionUid(string $table, int $uid): ?int
+    {
+        $version = BackendUtility::getWorkspaceVersionOfRecord($this->getCurrentWorkspaceId(), $table, $uid, 'uid');
+        $versionUid = is_array($version) ? $version['uid'] ?? null : null;
+
+        return is_numeric($versionUid) ? (int) $versionUid : null;
+    }
+
     /**
      * Where the current workspace has a record given by its live uid. Two equal answers around a move
      * mean that DataHandler did not move the record.

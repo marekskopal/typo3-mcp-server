@@ -1254,6 +1254,12 @@ class IntegrationTestRunner {
         })).records.map(r => r.uid);
         expect('record_search by uid finds it', await byUid([x, z]), [x, z]);
         expect('record_search by uid can exclude it', await byUid({ in: `${x},${y}` }), [x, y]);
+        const byUidOrder = async (orderBy) => (await this.callTool('record_search', {
+            tableName: 'tt_content', search: JSON.stringify({ uid: [x, y, z, probe] }), orderBy,
+        })).records.map(r => r.uid);
+        const probe = await createContent(to, 'created after the move');
+        expect('orderBy uid sorts it by its live uid', await byUidOrder('uid'), [x, y, z, probe]);
+        await this.callTool('content_delete', { uid: probe });
         expect('record_count by uid', (await this.callTool('record_count', {
             tableName: 'tt_content', search: JSON.stringify({ uid: { eq: String(z) } }),
         })).count, 1);
@@ -2134,14 +2140,17 @@ class IntegrationTestRunner {
         try {
             await admin.callTool('workspace_switch', { workspaceId: 0 });
             uid = (await admin.callTool('content_create', { pid: 91, fields: JSON.stringify({ header: 'Moved into the mount', CType: 'text' }) })).uid;
+            const { uid: translation } = await admin.callTool('record_translate', { table: 'tt_content', uid, targetLanguageId: 1 });
             await admin.callTool('workspace_switch', { workspaceId: 1 });
             const before = await this.callTool('content_get', { uid });
             this.check('content_get does not find a record outside the webmount', before.found === false, `got ${JSON.stringify(before).slice(0, 200)}`);
             await admin.callTool('content_move', { uid, targetPid: 80 });
 
-            const listed = (await this.callTool('content_list', { pid: 80 })).records.filter(r => r.header === 'Moved into the mount');
+            const listed = (await this.callTool('content_list', { pid: 80 })).records.filter(r => r.header === 'Moved into the mount' && r.sys_language_uid !== 1);
             this.check('content_list shows a record moved into the webmount', listed.length === 1 && listed[0].uid === uid, `got ${JSON.stringify(listed)}`);
             const record = await this.callTool('content_get', { uid });
+            this.check('content_get lists its translation under the live uid', record.translations?.length === 1 && record.translations[0].uid === translation,
+                `expected ${translation}, got ${JSON.stringify(record.translations)}`);
             this.check('content_get finds it under the listed uid', record.uid === uid && record.pid === 80, `got ${JSON.stringify(record).slice(0, 200)}`);
             const preview = await this.callToolSafe('record_delete_batch', { tableName: 'tt_content', uids: String(uid), dryRun: true });
             this.check('batch tools find it under the listed uid', preview?.uids?.[0] === uid, `got ${JSON.stringify(preview)}`);

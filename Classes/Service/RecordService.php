@@ -26,6 +26,8 @@ readonly class RecordService
      */
     private const int OVERLAY_SCAN_LIMIT = 10000;
 
+    private const string LIVE_UID_ALIAS = 'mcp_live_uid';
+
     public function __construct(
         private ConnectionPool $connectionPool,
         private WorkspaceContextService $workspaceContext,
@@ -363,10 +365,24 @@ readonly class RecordService
             $this->applyCondition($countQueryBuilder, $table, $field, $condition);
         }
 
-        $queryBuilder->orderBy($orderBy ?? 'uid', $orderDirection);
+        $uidField = 'uid';
+        if ($this->overlayApplies($table)) {
+            // A move pointer has a uid of its own, but is returned and searched under the live one.
+            $uidField = self::LIVE_UID_ALIAS;
+            $queryBuilder->addSelectLiteral(sprintf(
+                'CASE WHEN %1$s > 0 THEN %1$s ELSE %2$s END AS %3$s',
+                $queryBuilder->quoteIdentifier('t3ver_oid'),
+                $queryBuilder->quoteIdentifier('uid'),
+                $queryBuilder->quoteIdentifier($uidField),
+            ));
+        }
+
         if ($orderBy !== null && $orderBy !== 'uid') {
+            $queryBuilder->orderBy($orderBy, $orderDirection);
             // Rows with equal values have no order of their own, so paging could skip or repeat them.
-            $queryBuilder->addOrderBy('uid', $orderDirection);
+            $queryBuilder->addOrderBy($uidField, $orderDirection);
+        } else {
+            $queryBuilder->orderBy($uidField, $orderDirection);
         }
 
         if ($this->overlayApplies($table)) {
@@ -704,6 +720,8 @@ readonly class RecordService
             }
 
             $read += count($rows);
+            // Not a column: the overlay selects the keys of a row from the table.
+            $rows = array_map(static fn (array $row): array => array_diff_key($row, [self::LIVE_UID_ALIAS => true]), $rows);
             foreach ($this->workspaceContext->overlayList($table, $rows) as $row) {
                 $overlaid[] = $row;
             }
@@ -766,10 +784,12 @@ readonly class RecordService
         $this->assertReadAccess($table);
 
         $fields = ['uid', $languageField];
+        $versionUid = null;
         $overlayApplies = $this->overlayApplies($table);
         if ($overlayApplies) {
-            // A moved record is listed under the uid of its version, its translations point to the live one.
+            // Translations point to the live record, but one that was moved along with it points to its version.
             $uid = $this->workspaceContext->resolveLiveUid($table, $uid) ?? $uid;
+            $versionUid = $this->workspaceContext->findVersionUid($table, $uid);
             $fields[] = 't3ver_oid';
         }
 
@@ -781,7 +801,10 @@ readonly class RecordService
         $queryBuilder
             ->select(...$fields)
             ->from($table)
-            ->where($queryBuilder->expr()->eq($transOrigPointerField, $queryBuilder->createNamedParameter($uid, ParameterType::INTEGER)))
+            ->where($queryBuilder->expr()->in(
+                $transOrigPointerField,
+                $queryBuilder->createNamedParameter(array_filter([$uid, $versionUid]), ArrayParameterType::INTEGER),
+            ))
             ->orderBy($languageField, 'ASC');
         $this->applyPageReadConstraint($queryBuilder, $table);
 
@@ -791,15 +814,8 @@ readonly class RecordService
             ->fetchAllAssociative();
 
         if ($overlayApplies) {
-            // A moved translation comes back twice, as the live record and as its version.
-            $uids = array_map(static fn (array $row): int => (int) $row['uid'], $rows);
-            $rows = array_values(array_filter(
-                $rows,
-                static fn (array $row): bool => !in_array((int) $row['t3ver_oid'], $uids, true),
-            ));
-
             /** @var list<array<string, int|string>> $rows */
-            $rows = $this->workspaceContext->overlayMany($table, $rows);
+            $rows = $this->workspaceContext->overlayList($table, $rows);
         }
 
         return array_map(

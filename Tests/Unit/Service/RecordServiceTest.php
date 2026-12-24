@@ -1468,14 +1468,22 @@ final class RecordServiceTest extends TestCase
         $context->method('isLive')->willReturn(false);
         $context->method('isTableWorkspaceAware')->willReturn(true);
         $context->method('getCurrentWorkspaceId')->willReturn(1);
-        foreach (['overlayMany', 'overlayList'] as $method) {
-            $context->method($method)->willReturnCallback(
-                static fn(string $table, array $rows): array => array_values(array_filter(
-                    $rows,
-                    static fn(array $row): bool => !in_array($row['uid'], $hiddenUids, true),
-                )),
-            );
-        }
+        $visible = static fn(string $table, array $rows): array => array_values(array_filter(
+            $rows,
+            static fn(array $row): bool => !in_array($row['uid'], $hiddenUids, true),
+        ));
+        $context->method('overlayMany')->willReturnCallback($visible);
+        $context->method('overlayList')->willReturnCallback(static function (string $table, array $rows) use ($visible): array {
+            $moved = array_filter(array_column($rows, 't3ver_oid'));
+            $listed = [];
+            foreach ($visible($table, $rows) as $row) {
+                if (!in_array($row['uid'], $moved, true)) {
+                    $listed[] = ['uid' => ($row['t3ver_oid'] ?? 0) ?: $row['uid']] + $row;
+                }
+            }
+
+            return $listed;
+        });
 
         return $context;
     }
