@@ -11,6 +11,7 @@ use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Service\WorkspaceContextService;
 use Mcp\Exception\ToolCallException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -323,6 +324,90 @@ final class DataHandlerServiceTest extends TestCase
         $this->createService()->deleteRecords('tt_content', [1, 2]);
     }
 
+    public function testMoveRecordsMovesTheLastRecordFirst(): void
+    {
+        $commands = [];
+        $dataHandler = $this->createMock(DataHandler::class);
+        $dataHandler->expects(self::once())->method('start')->willReturnCallback(
+            static function (array $data, array $cmd) use (&$commands): void {
+                $commands = $cmd;
+            },
+        );
+        $dataHandler->expects(self::once())->method('process_cmdmap');
+        GeneralUtility::addInstance(DataHandler::class, $dataHandler);
+
+        $this->createService()->moveRecords('tt_content', [30, 10, 20], -5);
+
+        // assertSame() also compares the key order, which is the order DataHandler works in.
+        self::assertSame(['tt_content' => [20 => ['move' => -5], 10 => ['move' => -5], 30 => ['move' => -5]]], $commands);
+    }
+
+    public function testMoveRecordsInWorkspacePlacesEachRecordAfterThePreviousOne(): void
+    {
+        $GLOBALS['TCA']['tt_content']['ctrl']['sortby'] = 'sorting';
+        $this->expectMove(30, 7);
+        // Refused: the next record follows the last one that was moved.
+        $this->expectMove(10, -30, ['Attempt to move record without permission']);
+        $this->expectMove(20, -30);
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('while moving tt_content:10');
+
+        $this->createService(workspaceContext: $this->workspace([]))->moveRecords('tt_content', [30, 10, 20], 7);
+    }
+
+    public function testMoveRecordsInWorkspaceLeavesTheAnchorInPlace(): void
+    {
+        $GLOBALS['TCA']['tt_content']['ctrl']['sortby'] = 'sorting';
+        $this->expectMove(30, -10);
+        $this->expectMove(20, -30);
+
+        // 110 is the moved version of 10.
+        $this->createService(workspaceContext: $this->workspace([], [110 => 10]))->moveRecords('tt_content', [30, 110, 20], -10);
+    }
+
+    public function testMoveRecordsInWorkspaceFollowsARecordThatMovedDespiteAnError(): void
+    {
+        $GLOBALS['TCA']['tt_content']['ctrl']['sortby'] = 'sorting';
+        $this->expectMove(30, 7, ['The translation could not be moved']);
+        $this->expectMove(10, -30);
+
+        $workspace = $this->workspace([]);
+        $workspace->method('findPlacement')->willReturn(
+            ['pid' => 3, 'sorting' => 256, 'movePointer' => false],
+            ['pid' => 7, 'sorting' => 128, 'movePointer' => true],
+            null,
+        );
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('while moving tt_content:30');
+
+        $this->createService(workspaceContext: $workspace)->moveRecords('tt_content', [30, 10], 7);
+    }
+
+    public function testMoveRecordsInWorkspaceDoesNotFollowAPageTranslation(): void
+    {
+        $GLOBALS['TCA']['pages']['ctrl']['sortby'] = 'sorting';
+        $this->expectMove(11, 50, table: 'pages');
+        $this->expectMove(20, 50, table: 'pages');
+        $this->expectMove(21, -20, table: 'pages');
+
+        $workspace = $this->workspace([]);
+        $workspace->method('isPageTranslation')->willReturnCallback(static fn (string $table, int $uid): bool => $uid === 11);
+
+        $this->createService(workspaceContext: $workspace)->moveRecords('pages', [11, 20, 21], 50);
+    }
+
+    /** @param list<string> $errors */
+    private function expectMove(int $uid, int $target, array $errors = [], string $table = 'tt_content'): void
+    {
+        $dataHandler = $this->createMock(DataHandler::class);
+        $dataHandler->expects(self::once())->method('start')->with([], [$table => [$uid => ['move' => $target]]]);
+        $dataHandler->expects(self::once())->method('process_cmdmap');
+        $dataHandler->errorLog = $errors;
+        GeneralUtility::addInstance(DataHandler::class, $dataHandler);
+    }
+
     private function expectTransaction(): void
     {
         $connection = $this->createMock(Connection::class);
@@ -353,7 +438,7 @@ final class DataHandlerServiceTest extends TestCase
      * @param array<int, VersionState> $states
      * @param array<int, int|null> $liveUids what resolveLiveUid() answers for uids other than their own
      */
-    private function workspace(array $states, array $liveUids = []): WorkspaceContextService
+    private function workspace(array $states, array $liveUids = []): WorkspaceContextService&Stub
     {
         $workspace = $this->createStub(WorkspaceContextService::class);
         $workspace->method('isLive')->willReturn(false);

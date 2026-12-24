@@ -536,7 +536,7 @@ orderBy: "title", orderDirection: "DESC"
 | `record_create` | Create a record in any table, e.g. `sys_category`, for tables without their own create tool. Same `fields`, `sysLanguageUid`, `position` and `afterUid` as `content_create`. |
 | `record_delete_batch` | Delete multiple records by comma-separated UIDs. Single atomic DataHandler operation. |
 | `record_update_batch` | Update same fields on multiple records (e.g., `{"hidden":1}` on UIDs `1,2,3`). |
-| `record_move_batch` | Move multiple records to a target position. |
+| `record_move_batch` | Move multiple records to a target position, in the order the UIDs are given. |
 
 `record_create` and all batch tools work on any TCA table; TYPO3's DataHandler decides whether the user may write it.
 
@@ -677,7 +677,7 @@ Each registered table generates 9 tools. For `tx_news_domain_model_news` registe
 | `news_move` | Move a news record |
 | `news_delete_batch` | Delete multiple news records by comma-separated UIDs |
 | `news_update_batch` | Update the same fields on multiple news records |
-| `news_move_batch` | Move multiple news records to a target position |
+| `news_move_batch` | Move multiple news records to a target position, in the order the UIDs are given |
 
 See [Adding Support for Other Extensions](#adding-support-for-other-extensions) to register your own tables.
 

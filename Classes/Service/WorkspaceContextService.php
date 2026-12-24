@@ -72,6 +72,42 @@ readonly class WorkspaceContextService
     }
 
     /**
+     * Where the current workspace has a record given by its live uid. Two equal answers around a move
+     * mean that DataHandler did not move the record.
+     *
+     * @return array{pid: int, sorting: int, movePointer: bool}|null
+     */
+    public function findPlacement(string $table, int $uid, string $sortByField): ?array
+    {
+        $fields = 'uid,pid,t3ver_state,' . $sortByField;
+        $version = BackendUtility::getWorkspaceVersionOfRecord($this->getCurrentWorkspaceId(), $table, $uid, $fields);
+        $row = is_array($version) ? $version : BackendUtility::getRecord($table, $uid, $fields, '', false);
+        if ($row === null) {
+            return null;
+        }
+
+        $integer = static fn (string $field): int => is_numeric($row[$field] ?? null) ? (int) $row[$field] : 0;
+
+        return [
+            'pid' => $integer('pid'),
+            'sorting' => $integer($sortByField),
+            'movePointer' => $integer('t3ver_state') === VersionState::MOVE_POINTER->value,
+        ];
+    }
+
+    /** Whether $uid is a translated page. Core keeps one at its default-language page, whatever target a move names. */
+    public function isPageTranslation(string $table, int $uid): bool
+    {
+        if ($table !== 'pages') {
+            return false;
+        }
+
+        $parent = BackendUtility::getRecord($table, $uid, 'l10n_parent', '', false)['l10n_parent'] ?? 0;
+
+        return is_numeric($parent) && (int) $parent > 0;
+    }
+
+    /**
      * The uid of the live record behind $uid: $uid itself for a record of its own, the original for a
      * record moved in the current workspace, and null for any other version. Reads return a moved
      * record on its new page under the uid of the version, so that one has to be accepted.

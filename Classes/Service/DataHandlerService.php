@@ -171,17 +171,7 @@ readonly class DataHandlerService
                 }
             }
 
-            if (count($failures) > 1) {
-                throw new ToolCallException(
-                    implode(' | ', array_map(static fn (ToolCallException $e): string => $e->getMessage(), $failures)),
-                    1712000021,
-                    $failures[0],
-                );
-            }
-
-            if ($failures !== []) {
-                throw $failures[0];
-            }
+            $this->throwFailures($failures);
 
             return;
         }
@@ -214,17 +204,91 @@ readonly class DataHandlerService
         $this->processDatamap($dataHandler, sprintf('updating %d %s records', count($uids), $table), $table, null);
     }
 
-    /** @param list<int> $uids */
+    /**
+     * Move records so that they end up at the target in the order given.
+     *
+     * DataHandler puts every record directly at the target (top of the page, or right after the
+     * given record), ahead of those moved there before it, so the last one has to go first. Chaining
+     * each record to the previous one instead would fail for a table without a `sortby` field.
+     *
+     * @param list<int> $uids
+     */
     public function moveRecords(string $table, array $uids, int $target): void
     {
+        $sortByField = $this->tcaSchemaService->getSortByField($table);
+        if (
+            $sortByField !== null
+            && !$this->workspaceContext->isLive()
+            && $this->workspaceContext->isTableWorkspaceAware($table)
+        ) {
+            $this->moveRecordsInWorkspace($table, $uids, $target, $sortByField);
+
+            return;
+        }
+
         $cmdmap = [];
-        foreach ($uids as $uid) {
+        foreach (array_reverse($uids) as $uid) {
             $cmdmap[$uid] = ['move' => $target];
         }
 
         $dataHandler = GeneralUtility::makeInstance(DataHandler::class);
         $dataHandler->start([], [$table => $cmdmap]);
         $this->processCmdmap($dataHandler, sprintf('moving %d %s records', count($uids), $table), $table, null);
+    }
+
+    /**
+     * Here every record goes after the previous one. Each move to one and the same target halves the
+     * sorting gap there, and once it is used up (after about eight records) core makes room by
+     * shifting the live rows only, not the versions moved before: the next record lands behind them.
+     *
+     * @param list<int> $uids
+     */
+    private function moveRecordsInWorkspace(string $table, array $uids, int $target, string $sortByField): void
+    {
+        // A moved record can be named by its live uid or by that of its version.
+        $liveUid = fn (int $uid): int => $this->workspaceContext->resolveLiveUid($table, $uid) ?? $uid;
+        $uids = array_unique(array_map($liveUid, $uids));
+        if ($target < 0) {
+            // The record the others are placed after stays where it is, as in the live workspace.
+            $uids = array_diff($uids, [$liveUid(-$target)]);
+        }
+
+        $failures = [];
+        foreach ($uids as $uid) {
+            $before = $this->workspaceContext->findPlacement($table, $uid, $sortByField);
+            $moved = true;
+
+            try {
+                $this->moveRecord($table, $uid, $target);
+            } catch (ToolCallException $e) {
+                $failures[] = $e;
+                // The error can be about a translation or a child that moves along with the record.
+                $moved = $this->workspaceContext->findPlacement($table, $uid, $sortByField) !== $before;
+            }
+
+            // Only a record that is at the target can lead the next one there.
+            if ($moved && !$this->workspaceContext->isPageTranslation($table, $uid)) {
+                $target = -$uid;
+            }
+        }
+
+        $this->throwFailures($failures);
+    }
+
+    /** @param list<ToolCallException> $failures */
+    private function throwFailures(array $failures): void
+    {
+        if (count($failures) > 1) {
+            throw new ToolCallException(
+                implode(' | ', array_map(static fn (ToolCallException $e): string => $e->getMessage(), $failures)),
+                1712000021,
+                $failures[0],
+            );
+        }
+
+        if ($failures !== []) {
+            throw $failures[0];
+        }
     }
 
     public function deleteRecord(string $table, int $uid): void
