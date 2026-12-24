@@ -687,6 +687,12 @@ class IntegrationTestRunner {
                 targetPid: pid,
             });
 
+            const orderPage = await this.callToolSafe('pages_create', {
+                pid, fields: JSON.stringify({ title: 'Batch Move Order', doktype: 1 }),
+            });
+            await this.testBatchMoveOrder('live', orderPage?.uid);
+            await this.callToolSafe('pages_delete', { uid: orderPage?.uid });
+
             // ---- dryRun must report exactly what a real call would touch, and touch nothing.
             //      Verified against the database by reading the records back afterwards. ----
             const preview = await this.callToolSafe('record_delete_batch', {
@@ -716,6 +722,34 @@ class IntegrationTestRunner {
                 skip(t, 'could not create batch test records');
                 this.skipped.push({ tool: t, reason: 'setup failed' });
             }
+        }
+    }
+
+    // DataHandler puts each record directly at the target, so a batch used to come out reversed.
+    async testBatchMoveOrder(label, pid, afterCreate = async () => {}) {
+        try {
+            const uids = [];
+            for (const header of ['a', 'b', 'c', 'd']) {
+                const args = { pid, fields: JSON.stringify({ header, CType: 'text' }) };
+                uids.push((await this.callTool('content_create', args)).uid);
+            }
+            await afterCreate();
+            const [a, b, c, d] = uids;
+            // In a workspace the list repeats a moved live record at its old position, further down here.
+            const order = async () =>
+                [...new Set((await this.callTool('content_list', { pid })).records.map(r => r.header))].join('');
+            const move = async (args) => await this.callTool('record_move_batch', { tableName: 'tt_content', ...args });
+
+            await move({ uids: `${d},${b},${c}`, targetPid: pid });
+            const top = await order();
+            this.check(`record_move_batch (${label}): targetPid keeps the given order`, top === 'dbca', `expected dbca, got ${top}`);
+
+            await move({ uids: `${c},${d}`, afterUid: a });
+            const after = await order();
+            this.check(`record_move_batch (${label}): afterUid keeps the given order`, after === 'bacd', `expected bacd, got ${after}`);
+        } catch (e) {
+            this.failed.push({ tool: `record_move_batch order (${label})`, error: e.message });
+            fail(`record_move_batch order (${label})`, e.message);
         }
     }
 
@@ -1024,6 +1058,18 @@ class IntegrationTestRunner {
             await this.callTool('workspace_switch', { workspaceId: workspace.uid });
 
             await this.testWorkspaceTranslationLists(workspace.uid, source, target, createContentInLive);
+
+            await this.callTool('workspace_switch', { workspaceId: 0 });
+            const orderPage = await createPage('WS Move Order');
+            pages.push(orderPage);
+            await this.callTool('workspace_switch', { workspaceId: workspace.uid });
+            await this.testBatchMoveOrder('new in workspace', orderPage);
+
+            await this.callTool('workspace_switch', { workspaceId: 0 });
+            const livePage = await createPage('WS Move Order Live');
+            pages.push(livePage);
+            await this.testBatchMoveOrder('live record in workspace', livePage,
+                async () => await this.callTool('workspace_switch', { workspaceId: workspace.uid }));
 
             await this.callTool('content_delete', { uid: twice });
             const twiceError = await refusal('content_delete', { uid: twice });

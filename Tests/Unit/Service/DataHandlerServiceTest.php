@@ -323,6 +323,24 @@ final class DataHandlerServiceTest extends TestCase
         $this->createService()->deleteRecords('tt_content', [1, 2]);
     }
 
+    public function testMoveRecordsMovesTheLastRecordFirst(): void
+    {
+        $commands = [];
+        $dataHandler = $this->createMock(DataHandler::class);
+        $dataHandler->expects(self::once())->method('start')->willReturnCallback(
+            static function (array $data, array $cmd) use (&$commands): void {
+                $commands = $cmd;
+            },
+        );
+        $dataHandler->expects(self::once())->method('process_cmdmap');
+        GeneralUtility::addInstance(DataHandler::class, $dataHandler);
+
+        $this->createService()->moveRecords('tt_content', [30, 10, 20], -5);
+
+        // assertSame() also compares the key order, which is the order DataHandler works in.
+        self::assertSame(['tt_content' => [20 => ['move' => -5], 10 => ['move' => -5], 30 => ['move' => -5]]], $commands);
+    }
+
     private function expectTransaction(): void
     {
         $connection = $this->createMock(Connection::class);

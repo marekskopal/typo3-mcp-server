@@ -22,6 +22,7 @@ final class MigrateContentPromptTest extends TestCase
         self::assertStringContainsString('pages_get', $result['user']);
         self::assertStringContainsString('content_list', $result['user']);
         self::assertStringContainsString('record_move_batch', $result['user']);
+        self::assertStringContainsString('targetPid=20', $result['user']);
         self::assertStringContainsString('cache_clear', $result['user']);
         self::assertStringContainsString('backend_layout', $result['user']);
     }

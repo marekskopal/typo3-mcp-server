@@ -214,11 +214,19 @@ readonly class DataHandlerService
         $this->processDatamap($dataHandler, sprintf('updating %d %s records', count($uids), $table), $table, null);
     }
 
-    /** @param list<int> $uids */
+    /**
+     * Move records so that they end up at the target in the order given.
+     *
+     * DataHandler puts every record directly at the target (top of the page, or right after the
+     * given record), ahead of those moved there before it, so the last one has to go first. Chaining
+     * each record to the previous one instead would fail for a table without a `sortby` field.
+     *
+     * @param list<int> $uids
+     */
     public function moveRecords(string $table, array $uids, int $target): void
     {
         $cmdmap = [];
-        foreach ($uids as $uid) {
+        foreach (array_reverse($uids) as $uid) {
             $cmdmap[$uid] = ['move' => $target];
         }
 

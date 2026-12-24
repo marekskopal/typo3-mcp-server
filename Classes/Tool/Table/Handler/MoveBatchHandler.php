@@ -39,6 +39,7 @@ final readonly class MoveBatchHandler extends AbstractTableToolHandler
             . ' Pass UIDs as comma-separated (e.g. "1,2,3").'
             . ' Provide exactly one of: targetPid (move all to the top of that page)'
             . ' or afterUid (place all after that sibling record).'
+            . ' The records end up in the order the UIDs are given.'
             . ' Non-existent UIDs are skipped and reported in skippedUids.'
             . ' Set dryRun to true to preview the change: the response lists exactly what would be'
             . ' affected and nothing is written.';

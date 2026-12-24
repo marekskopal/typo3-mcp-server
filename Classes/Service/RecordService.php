@@ -145,7 +145,7 @@ readonly class RecordService
     }
 
     /**
-     * Return the subset of UIDs that actually exist in the given table.
+     * Return the subset of UIDs that actually exist in the given table, in the order they were given.
      *
      * @param list<int> $uids
      * @return list<int>
@@ -181,7 +181,9 @@ readonly class RecordService
         /** @var list<array{uid: int|string}> $existing */
         $existing = $this->workspaceContext->overlayMany($table, $rows);
 
-        return array_map(static fn(array $row): int => (int) $row['uid'], $existing);
+        $existingUids = array_map(static fn(array $row): int => (int) $row['uid'], $existing);
+
+        return array_values(array_unique(array_intersect($uids, $existingUids)));
     }
 
     /**
