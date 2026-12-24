@@ -129,15 +129,6 @@ readonly class LogService
         return $queryBuilder;
     }
 
-    /**
-     * `escapeLikeWildcards()` only escapes `%` and `_`, while LIKE also reads a backslash as its
-     * escape character — so a literal backslash (a namespace, the `\/` of JSON) needs doubling first.
-     */
-    private function likePattern(QueryBuilder $queryBuilder, string $term): string
-    {
-        return '%' . $queryBuilder->escapeLikeWildcards(addcslashes($term, '\\')) . '%';
-    }
-
     /** The term as it appears inside a json_encode()d string value, without the quotes. */
     private function jsonFragment(string $term): string
     {
@@ -187,8 +178,8 @@ readonly class LogService
         // The text a reader sees is assembled from a template (`details`, or the PSR-3 `message`) and
         // its substitutes (`log_data` / `data`), so a term may sit in any of the four. The data columns
         // hold json_encode() output, where `/` is `\/` and `ä` is `\u00e4`: match the encoded form too.
-        $plain = $queryBuilder->createNamedParameter($this->likePattern($queryBuilder, $filter->search));
-        $encoded = $queryBuilder->createNamedParameter($this->likePattern($queryBuilder, $this->jsonFragment($filter->search)));
+        $plain = $queryBuilder->createNamedParameter(LikePattern::contains($queryBuilder, $filter->search));
+        $encoded = $queryBuilder->createNamedParameter(LikePattern::contains($queryBuilder, $this->jsonFragment($filter->search)));
         $queryBuilder->andWhere($expr->or(
             $expr->like('details', $plain),
             $expr->like('message', $plain),

@@ -89,6 +89,7 @@ readonly class FileService
     public function listDirectory(int $storageUid, string $directoryPath, int $limit, int $offset): array
     {
         $limit = min(max($limit, 1), 500);
+        $offset = max($offset, 0);
 
         $storage = $this->getStorage($storageUid);
 
@@ -468,6 +469,7 @@ readonly class FileService
         $storage = $this->getStorage($storageUid);
 
         $limit = min(max($limit, 1), 500);
+        $offset = max($offset, 0);
 
         $queryBuilder = $this->connectionPool->getQueryBuilderForTable('sys_file');
         $queryBuilder->getRestrictions()->removeAll();
@@ -484,6 +486,10 @@ readonly class FileService
             $countQueryBuilder->expr()->eq('storage', $countQueryBuilder->createNamedParameter($storageUid, ParameterType::INTEGER)),
         );
 
+        // A file that is gone from the storage keeps its row, marked as missing by the indexer.
+        $queryBuilder->andWhere($queryBuilder->expr()->eq('missing', 0));
+        $countQueryBuilder->andWhere($countQueryBuilder->expr()->eq('missing', 0));
+
         // Storage access alone still spans the whole storage; the backend confines a non-admin
         // user to their filemount folders, so mirror that here. With permission evaluation on and
         // no filemounts, nothing in the storage is reachable — return empty rather than everything.
@@ -497,7 +503,7 @@ readonly class FileService
                 $mountConditions = array_map(
                     static fn(string $mountIdentifier): string => $builder->expr()->like(
                         'identifier',
-                        $builder->createNamedParameter($builder->escapeLikeWildcards($mountIdentifier) . '%'),
+                        $builder->createNamedParameter(LikePattern::startsWith($builder, $mountIdentifier)),
                     ),
                     $mountIdentifiers,
                 );
@@ -512,15 +518,13 @@ readonly class FileService
             $queryBuilder->andWhere(
                 $queryBuilder->expr()->like(
                     'name',
-                    $queryBuilder->createNamedParameter('%' . $queryBuilder->escapeLikeWildcards($namePattern) . '%'),
+                    $queryBuilder->createNamedParameter(LikePattern::contains($queryBuilder, $namePattern)),
                 ),
             );
             $countQueryBuilder->andWhere(
                 $countQueryBuilder->expr()->like(
                     'name',
-                    $countQueryBuilder->createNamedParameter(
-                        '%' . $countQueryBuilder->escapeLikeWildcards($namePattern) . '%',
-                    ),
+                    $countQueryBuilder->createNamedParameter(LikePattern::contains($countQueryBuilder, $namePattern)),
                 ),
             );
         }

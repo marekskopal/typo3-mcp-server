@@ -505,7 +505,7 @@ readonly class RecordService
             'notNull' => $expr->isNotNull($field),
             'like' => $expr->like(
                 $field,
-                $queryBuilder->createNamedParameter('%' . $queryBuilder->escapeLikeWildcards($value) . '%'),
+                $queryBuilder->createNamedParameter(LikePattern::contains($queryBuilder, $value)),
             ),
             // Reject unknown operators rather than silently falling back to a broad LIKE, which
             // could return far more rows than intended (and feed downstream batch operations).

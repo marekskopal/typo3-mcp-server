@@ -693,6 +693,59 @@ final class FileServiceTest extends TestCase
         }
     }
 
+    public function testSearchFilesSkipsMissingFilesAndClampsTheOffset(): void
+    {
+        $backendUser = $this->createStub(BackendUserAuthentication::class);
+        $backendUser->method('getFileStorages')->willReturn([7 => $this->createStub(ResourceStorage::class)]);
+        $GLOBALS['BE_USER'] = $backendUser;
+
+        try {
+            $result = $this->createStub(Result::class);
+            $result->method('fetchOne')->willReturn(0);
+            $result->method('fetchAllAssociative')->willReturn([]);
+
+            $conditions = [];
+            $expressionBuilder = $this->createStub(ExpressionBuilder::class);
+            $expressionBuilder->method('eq')->willReturnCallback(static function (string $field, mixed $value) use (&$conditions): string {
+                $conditions[] = [$field, $value];
+
+                return '';
+            });
+
+            $queryBuilder = $this->createMock(QueryBuilder::class);
+            foreach (['select', 'count', 'from', 'andWhere', 'setMaxResults', 'orderBy', 'addOrderBy'] as $method) {
+                $queryBuilder->method($method)->willReturnSelf();
+            }
+            $queryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
+            $queryBuilder->method('expr')->willReturn($expressionBuilder);
+            $queryBuilder->method('executeQuery')->willReturn($result);
+            $queryBuilder->expects(self::once())->method('setFirstResult')->with(0)->willReturnSelf();
+
+            $connectionPool = $this->createStub(ConnectionPool::class);
+            $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
+
+            $this->createService(null, $connectionPool)->searchFiles(7, '', '', 20, -5);
+
+            // Once for the list and once for the total.
+            self::assertCount(2, array_filter($conditions, static fn (array $condition): bool => $condition === ['missing', 0]));
+        } finally {
+            unset($GLOBALS['BE_USER']);
+        }
+    }
+
+    public function testListDirectoryClampsANegativeOffset(): void
+    {
+        $storage = $this->createMock(ResourceStorage::class);
+        $storage->method('getFolder')->willReturn($this->createStub(Folder::class));
+        $storage->expects(self::once())->method('getFilesInFolder')->with(self::anything(), 0, 20)->willReturn([]);
+        $storage->expects(self::once())->method('getFoldersInFolder')->with(self::anything(), 0, 20)->willReturn([]);
+
+        $storageRepository = $this->createStub(StorageRepository::class);
+        $storageRepository->method('findByUid')->willReturn($storage);
+
+        $this->createService($storageRepository)->listDirectory(1, '/', 20, -5);
+    }
+
     public function testSearchFilesReturnsEmptyWhenPermissionsEvaluatedAndNoFileMounts(): void
     {
         // A non-admin user without any filemount in the storage may reach nothing in it,
