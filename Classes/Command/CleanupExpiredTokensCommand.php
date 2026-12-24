@@ -24,10 +24,14 @@ class CleanupExpiredTokensCommand extends Command
 
     private const int DEFAULT_SESSION_LIFETIME = 86400;
 
+    private const int DEFAULT_ACCESS_TOKEN_LIFETIME = 3600;
+
     /** Purge dynamically-registered clients that never obtained an authorization after this age. */
     private const int UNUSED_CLIENT_LIFETIME = 2592000;
 
     private readonly int $sessionLifetime;
+
+    private readonly int $accessTokenLifetime;
 
     public function __construct(
         private readonly ConnectionPool $connectionPool,
@@ -41,6 +45,11 @@ class CleanupExpiredTokensCommand extends Command
         $sessionLifetime = is_array($config) ? ($config['sessionLifetime'] ?? null) : null;
         $resolved = is_numeric($sessionLifetime) ? (int) $sessionLifetime : self::DEFAULT_SESSION_LIFETIME;
         $this->sessionLifetime = $resolved > 0 ? $resolved : self::DEFAULT_SESSION_LIFETIME;
+
+        $accessTokenLifetime = is_array($config) ? ($config['accessTokenLifetime'] ?? null) : null;
+        $this->accessTokenLifetime = is_numeric($accessTokenLifetime)
+            ? max(0, (int) $accessTokenLifetime)
+            : self::DEFAULT_ACCESS_TOKEN_LIFETIME;
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -64,6 +73,13 @@ class CleanupExpiredTokensCommand extends Command
         return Command::SUCCESS;
     }
 
+    /**
+     * A revoked row stays until its token family has expired, and with it the last access token issued for it. AuthorizationService::refreshToken() recognises
+     * a stolen token by finding the row of one that was already rotated; without the row the token is merely
+     * unknown, and the family of whoever rotated it stays active. The family can outlive the refresh token of
+     * a single row, because every rotation issues one with a new lifetime. Rows that never held a token (used
+     * authorization codes) have no expiry and go at once.
+     */
     private function deleteExpiredAuthorizations(): int
     {
         $connection = $this->connectionPool->getConnectionForTable(self::AUTHORIZATION_TABLE);
@@ -76,8 +92,25 @@ class CleanupExpiredTokensCommand extends Command
             ->delete(self::AUTHORIZATION_TABLE)
             ->where(
                 $queryBuilder->expr()->or(
-                    // Revoked records
-                    $queryBuilder->expr()->eq('revoked', $queryBuilder->createNamedParameter(1, ParameterType::INTEGER)),
+                    // Revoked records whose token family has expired; rows from before the family lifetime
+                    // was introduced have none and count by their own refresh token
+                    $queryBuilder->expr()->and(
+                        $queryBuilder->expr()->eq('revoked', $queryBuilder->createNamedParameter(1, ParameterType::INTEGER)),
+                        $queryBuilder->expr()->lt(
+                            'family_expires',
+                            $queryBuilder->createNamedParameter($now - $this->accessTokenLifetime, ParameterType::INTEGER),
+                        ),
+                        $queryBuilder->expr()->or(
+                            $queryBuilder->expr()->gt(
+                                'family_expires',
+                                $queryBuilder->createNamedParameter(0, ParameterType::INTEGER),
+                            ),
+                            $queryBuilder->expr()->lt(
+                                'refresh_token_expires',
+                                $queryBuilder->createNamedParameter($now, ParameterType::INTEGER),
+                            ),
+                        ),
+                    ),
                     // Expired authorization codes (not yet exchanged)
                     $queryBuilder->expr()->and(
                         $queryBuilder->expr()->neq('authorization_code_hash', $queryBuilder->createNamedParameter('')),
@@ -90,8 +123,9 @@ class CleanupExpiredTokensCommand extends Command
                             $queryBuilder->createNamedParameter($now, ParameterType::INTEGER),
                         ),
                     ),
-                    // Expired refresh tokens (access token already expired too)
+                    // Expired refresh tokens that were never rotated (access token already expired too)
                     $queryBuilder->expr()->and(
+                        $queryBuilder->expr()->eq('revoked', $queryBuilder->createNamedParameter(0, ParameterType::INTEGER)),
                         $queryBuilder->expr()->gt(
                             'refresh_token_expires',
                             $queryBuilder->createNamedParameter(0, ParameterType::INTEGER),

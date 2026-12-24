@@ -237,7 +237,7 @@ final class AuthorizationServiceTest extends TestCase
             'be_user' => 42,
             'token_family' => 'fam-1',
             'refresh_token_expires' => time() + 3600,
-            'family_expires' => 0,
+            'family_expires' => time() + 86400,
             'revoked' => 0,
         ];
 
@@ -261,6 +261,50 @@ final class AuthorizationServiceTest extends TestCase
 
         self::assertNotSame('', $pair->accessToken);
         self::assertNotSame('', $pair->refreshToken);
+    }
+
+    /** Such a grant would never end, and cleanup could not tell how long its rotated tokens matter. */
+    public function testRefreshTokenGivesAGrantWithoutAnEndDateOne(): void
+    {
+        $row = [
+            'uid' => 1,
+            'client_id' => 'client-123',
+            'be_user' => 42,
+            'token_family' => 'fam-1',
+            'refresh_token_expires' => time() + 3600,
+            'family_expires' => 0,
+            'revoked' => 0,
+        ];
+
+        $familyUpdate = null;
+        $inserted = null;
+        $connection = $this->createStub(Connection::class);
+        $connection->method('update')->willReturnCallback(
+            static function (string $table, array $data, array $criteria) use (&$familyUpdate): int {
+                if ($criteria === ['token_family' => 'fam-1']) {
+                    $familyUpdate = $data;
+                }
+
+                return 1;
+            },
+        );
+        $connection->method('insert')->willReturnCallback(static function (string $table, array $data) use (&$inserted): int {
+            $inserted = $data;
+
+            return 1;
+        });
+
+        $service = new AuthorizationService(
+            $this->createConnectionPoolWithQueryAndConnection($row, $connection),
+            new PkceVerifier(),
+            $this->clientRepositoryFindingClient(),
+            $this->createStub(ExtensionConfiguration::class),
+        );
+        $service->refreshToken('some-refresh-token', 'client-123');
+
+        self::assertIsArray($inserted);
+        self::assertEqualsWithDelta(time() + 7776000, $inserted['family_expires'], 5);
+        self::assertSame(['family_expires' => $inserted['family_expires']], $familyUpdate);
     }
 
     public function testRefreshTokenConcurrentRotationRevokesFamily(): void

@@ -757,7 +757,7 @@ $GLOBALS['TYPO3_CONF_VARS']['EXTCONF']['ms_mcp_server']['tables']['tx_blog_domai
 
 ## Maintenance
 
-The `mcp:cleanup` command purges expired OAuth authorization codes / access tokens / refresh tokens, dynamically registered OAuth clients that never obtained (or no longer have) an authorization after 30 days, idle MCP sessions past `sessionLifetime`, and stale rate-limit window rows. Clients created manually in the backend module are never purged:
+The `mcp:cleanup` command purges expired OAuth authorization codes / access tokens / refresh tokens, dynamically registered OAuth clients that never obtained (or no longer have) an authorization after 30 days, idle MCP sessions past `sessionLifetime`, and stale rate-limit window rows. Clients created manually in the backend module are never purged. A revoked token, including one that a refresh has replaced, is kept until its grant reaches `refreshTokenMaxLifetime`, because presenting such a token again is how a stolen one is recognised:
 
 ```bash
 vendor/bin/typo3 mcp:cleanup
