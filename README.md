@@ -282,7 +282,7 @@ The OAuth consent screen answers the same way, so nobody who is kept out can aut
 - **Authorization Code flow with PKCE** — standard OAuth 2.1 for MCP clients
 - **Authentication via the real TYPO3 backend login** — the `/mcp/oauth/authorize` endpoint redirects unauthenticated users to `/typo3/login` and only renders a single-click consent screen once `BE_USER` is established; MFA, `starttime`/`endtime`, per-user lockout, and `sys_log` failed-login entries come from the standard backend pipeline. Both of TYPO3's MFA gates apply to the consent screen: a session that still owes its MFA challenge, or a user whom the `requireMfa` policy obliges to set MFA up first, is sent back through the backend login instead of being offered the Authorize button
 - **Dynamic Client Registration** ([RFC 7591](https://datatracker.ietf.org/doc/html/rfc7591)) — clients can self-register. Because anyone can then register a client under any name, the consent screen always names the host the authorization will be sent to and marks a self-registered client as not verified by an administrator; installations that provision every client in the backend module can switch the endpoint off with `dynamicClientRegistrationEnabled = 0` (see [Client Registration](#client-registration))
-- **Token Revocation** ([RFC 7009](https://datatracker.ietf.org/doc/html/rfc7009)) — revoke access and refresh tokens
+- **Token Revocation** ([RFC 7009](https://datatracker.ietf.org/doc/html/rfc7009)) — revoke access and refresh tokens; either one ends the whole grant
 - **Protected Resource Metadata** ([RFC 9728](https://datatracker.ietf.org/doc/html/rfc9728)) — auto-discovery of auth requirements
 
 ### OAuth Endpoints
@@ -401,7 +401,7 @@ The **System > MCP Server** backend module provides:
 - Edit client settings (name, redirect URIs, linked backend user). Redirect URIs are held to the same rules as self-registration: HTTPS, an `http` loopback address, or a reverse-domain private-use scheme, with no fragment, user name, password or backslash, and in plain ASCII (an international domain name in its `xn--` form)
 - **Restrict a client to one backend user.** With a backend user selected, the consent screen refuses every other signed-in account (`403`, with a link back to the application carrying `error=access_denied`), the code exchange refuses a code minted for another account, and a refresh for a grant that no longer matches is refused and revokes its whole token family — so re-assigning a client cuts off the account it used to serve. "Any user" (the default) keeps the client open to every backend user.
 - View active tokens per client with status (active/refreshable/expired)
-- Revoke individual tokens
+- Revoke individual tokens, together with every token refreshed from the same authorization
 - **Discover extension tables** — scan installed extensions, enable/disable for MCP tool generation, customize label/prefix
 
 ## Tools Reference

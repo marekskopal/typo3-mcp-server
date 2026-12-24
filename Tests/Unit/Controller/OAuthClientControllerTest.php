@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MarekSkopal\MsMcpServer\Tests\Unit\Controller;
 
 use MarekSkopal\MsMcpServer\Controller\OAuthClientController;
+use MarekSkopal\MsMcpServer\OAuth\AuthorizationService;
 use MarekSkopal\MsMcpServer\OAuth\ClientRepository;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -253,27 +254,33 @@ final class OAuthClientControllerTest extends TestCase
         $queryBuilder->method('where')->willReturnSelf();
         $queryBuilder->method('executeQuery')->willReturn($result);
 
-        /** @var list<array{0: string, 1: array<string, mixed>, 2: array<string, mixed>}> $updates */
-        $updates = [];
+        $calls = [];
         $connection = $this->createMock(Connection::class);
-        $connection->expects(self::exactly(2))
+        $connection->expects(self::once())
             ->method('update')
-            ->willReturnCallback(function (string $table, array $data, array $criteria) use (&$updates): int {
-                $updates[] = [$table, $data, $criteria];
+            ->with('tx_msmcpserver_oauth_client', ['deleted' => 1], ['uid' => 5])
+            ->willReturnCallback(static function () use (&$calls): int {
+                $calls[] = 'delete';
 
                 return 1;
+            });
+        $authorizationService = $this->createMock(AuthorizationService::class);
+        $authorizationService->expects(self::once())
+            ->method('revokeByClientId')
+            ->with('client-abc')
+            ->willReturnCallback(static function () use (&$calls): void {
+                $calls[] = 'revoke';
             });
 
         $connectionPool = $this->createStub(ConnectionPool::class);
         $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
         $connectionPool->method('getConnectionForTable')->willReturn($connection);
 
-        $controller = $this->createController(connectionPool: $connectionPool);
+        $controller = $this->createController(connectionPool: $connectionPool, authorizationService: $authorizationService);
         $response = $controller->deleteAction($request);
 
         self::assertSame(303, $this->getResponseStatusCode($response));
-        self::assertContains(['tx_msmcpserver_oauth_authorization', ['revoked' => 1], ['client_id' => 'client-abc']], $updates);
-        self::assertContains(['tx_msmcpserver_oauth_client', ['deleted' => 1], ['uid' => 5]], $updates);
+        self::assertSame(['revoke', 'delete'], $calls);
     }
 
     public function testDeleteActionRejectsZeroUid(): void
@@ -297,12 +304,10 @@ final class OAuthClientControllerTest extends TestCase
         $request = $this->createStub(ServerRequestInterface::class);
         $request->method('getParsedBody')->willReturn(['uid' => 10, 'client_uid' => 0]);
 
-        $connection = $this->createMock(Connection::class);
-        $connection->expects(self::once())
-            ->method('update')
-            ->with('tx_msmcpserver_oauth_authorization', ['revoked' => 1], ['uid' => 10]);
+        $authorizationService = $this->createMock(AuthorizationService::class);
+        $authorizationService->expects(self::once())->method('revokeByUid')->with(10);
 
-        $controller = $this->createController(connection: $connection);
+        $controller = $this->createController(authorizationService: $authorizationService);
         $response = $controller->revokeTokenAction($request);
 
         self::assertSame(303, $this->getResponseStatusCode($response));
@@ -313,16 +318,14 @@ final class OAuthClientControllerTest extends TestCase
         $request = $this->createStub(ServerRequestInterface::class);
         $request->method('getParsedBody')->willReturn(['uid' => 10, 'client_uid' => 5]);
 
-        $connection = $this->createMock(Connection::class);
-        $connection->expects(self::once())
-            ->method('update')
-            ->with('tx_msmcpserver_oauth_authorization', ['revoked' => 1], ['uid' => 10]);
+        $authorizationService = $this->createMock(AuthorizationService::class);
+        $authorizationService->expects(self::once())->method('revokeByUid')->with(10);
 
         $uriBuilder = $this->createStub(UriBuilder::class);
         $uriBuilder->method('buildUriFromRoute')
             ->willReturn('https://example.com/edit?uid=5');
 
-        $controller = $this->createController(connection: $connection, uriBuilder: $uriBuilder);
+        $controller = $this->createController(uriBuilder: $uriBuilder, authorizationService: $authorizationService);
         $response = $controller->revokeTokenAction($request);
 
         self::assertSame(303, $this->getResponseStatusCode($response));
@@ -425,6 +428,7 @@ final class OAuthClientControllerTest extends TestCase
         ?Connection $connection = null,
         ?FlashMessageQueue $flashMessageQueue = null,
         ?UriBuilder $uriBuilder = null,
+        ?AuthorizationService $authorizationService = null,
     ): OAuthClientController {
         $resolvedConnectionPool = $connectionPool ?? $this->createStub(ConnectionPool::class);
 
@@ -453,6 +457,7 @@ final class OAuthClientControllerTest extends TestCase
             // A real repository: validateRedirectUrisForRegistration() is pure validation and this
             // is the point — the module must hold clients to the same rules as self-registration.
             new ClientRepository($this->createStub(ConnectionPool::class)),
+            $authorizationService ?? $this->createStub(AuthorizationService::class),
             $flashMessageService,
             $resolvedUriBuilder,
             $responseFactory,

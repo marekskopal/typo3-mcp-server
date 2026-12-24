@@ -6,6 +6,8 @@ namespace MarekSkopal\MsMcpServer\OAuth;
 
 use Doctrine\DBAL\ParameterType;
 use TYPO3\CMS\Core\Database\ConnectionPool;
+use const FILTER_FLAG_IPV4;
+use const FILTER_VALIDATE_IP;
 use const JSON_THROW_ON_ERROR;
 
 readonly class ClientRepository
@@ -79,7 +81,9 @@ readonly class ClientRepository
      * They disagree on malformed ones: in `http://evil.example\@localhost/cb` PHP sees the host
      * `localhost`, while a browser takes the backslash for a slash and goes to `evil.example`. So
      * only printable ASCII without a backslash or a fragment passes, and an http(s) URI must have a
-     * plain host with nothing in front of it (no userinfo, no percent-encoding).
+     * plain host with nothing in front of it (no userinfo, no percent-encoding). A browser also reads
+     * a host ending in a number as an IPv4 address (`3221226219` is `192.0.2.235`), so such a host
+     * must be written as one, or the consent screen would show a name nobody can recognise.
      */
     private function isUnambiguousRedirectUri(string $uri): bool
     {
@@ -91,7 +95,12 @@ readonly class ClientRepository
             return true;
         }
 
-        return preg_match('~^https?://(?:[a-z0-9._-]+|\[[0-9a-f:.]+])(?::\d+)?(?:[/?]|$)~Di', $uri) === 1;
+        if (preg_match('~^https?://([a-z0-9._-]+|\[[0-9a-f:.]+])(?::\d+)?(?:[/?]|$)~Di', $uri, $matches) !== 1) {
+            return false;
+        }
+
+        return preg_match('/(?:^|\.)(?:\d+|0x[0-9a-f]*)\.?$/Di', $matches[1]) !== 1
+            || filter_var($matches[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false;
     }
 
     /**
