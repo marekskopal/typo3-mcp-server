@@ -134,6 +134,25 @@ final class RecordServiceTest extends TestCase
         self::assertSame([1, 3], $existing);
     }
 
+    public function testFindExistingUidsKeepsTheGivenOrder(): void
+    {
+        $result = $this->createStub(Result::class);
+        $result->method('fetchAllAssociative')->willReturn([['uid' => 1], ['uid' => 3], ['uid' => 7]]);
+
+        $queryBuilder = $this->createQueryBuilderStub();
+        $queryBuilder->method('select')->willReturnSelf();
+        $queryBuilder->method('from')->willReturnSelf();
+        $queryBuilder->method('where')->willReturnSelf();
+        $queryBuilder->method('executeQuery')->willReturn($result);
+
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
+
+        $service = new RecordService($connectionPool, new WorkspaceContextService(), $this->createAllowingPermissionService(), $this->createMmRelationResolver());
+
+        self::assertSame([7, 1, 3], $service->findExistingUids('pages', [7, 2, 1, 7, 3]));
+    }
+
     public function testFindExistingUidsReturnsEmptyArrayForEmptyInput(): void
     {
         $connectionPool = $this->createStub(ConnectionPool::class);

@@ -26,7 +26,7 @@ readonly class MigrateContentPrompt
                    - typo3://pages/{$targetPageId}/backend-layout
                    Compare available colPos values. Warn if the target layout has fewer columns than the source.
                 3. Use content_list on page {$sourcePageId} with sysLanguageUid=-1 to list all content elements (all languages).
-                4. Use record_move_batch with tableName="tt_content" to move all content element UIDs to target={$targetPageId} in a single operation.
+                4. Use record_move_batch with tableName="tt_content" to move all content element UIDs, in the listed order, to targetPid={$targetPageId} in a single operation.
                 5. Use cache_clear with scope "pages" to flush page caches.
                 6. Report:
                    - Number of content elements moved.
