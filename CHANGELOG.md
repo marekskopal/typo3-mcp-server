@@ -14,7 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Reads about a page check that the user may see it. `site_languages`, the backend layout resource and the two translation prompts answered for any page, `typo3://sites` listed every site, and `workspace_changes_list` included uid, pid and stage of changes outside the user's web mounts. A page or version out of reach is now answered like a missing one, also by `workspace_publish`, `workspace_discard` and `workspace_stage_set`, and `typo3://sites` lists the sites that overlap the user's web mounts. Nothing changes for administrators.
 - MCP access follows `[BE][adminOnly]` and `backend:lock`. An editor's token kept working while the backend was restricted to administrators or locked for maintenance. Over HTTP a user who is kept out now gets `403`, and `503` while the backend is locked, on `/mcp` and on the consent screen, so an open backend session can no longer be used to authorize a new client either. Existing tokens stay valid. The stdio transport is unchanged: TYPO3 already refuses every CLI command while `adminOnly` is `1` or `-1`.
 
+### Changed
+- Reads by a non-admin are much faster on large sites. The database now walks the user's page tree itself, instead of receiving the UID of every page the user can reach with every query. On a tree of 30,000 pages an editor's `content_get` went from about 850 ms to 45 ms and `pages_tree` from 5.9 s to 0.7 s.
+
 ### Fixed
+- Over stdio, a page created by a non-admin can be read right away. It stayed invisible to them until the server was restarted.
 - In a workspace, a moved record is listed once, at its new place and under its live UID. Lists, searches, counts, `pages_tree` and `file_reference_list` also returned it at its old place, and `pages_tree` showed a moved page without its subpages.
 - In a workspace, a record created at the bottom of a page stays on that page when the page's last record was moved away. It was created on the page that record had been moved to.
 - Search terms with a backslash, such as a PHP namespace, match in all search tools and in `file_search`.

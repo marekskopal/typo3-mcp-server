@@ -859,7 +859,7 @@ final class RecordServiceTest extends TestCase
 
     public function testSearchConstrainsNonPageTableToAccessiblePagesForNonAdmin(): void
     {
-        $requestedTables = [];
+        $quoted = [];
         $listAndWhereCalled = false;
 
         $listResult = $this->createStub(Result::class);
@@ -874,6 +874,11 @@ final class RecordServiceTest extends TestCase
         $listQueryBuilder->method('setFirstResult')->willReturnSelf();
         $listQueryBuilder->method('orderBy')->willReturnSelf();
         $listQueryBuilder->method('executeQuery')->willReturn($listResult);
+        $listQueryBuilder->method('quoteIdentifier')->willReturnCallback(static function (string $identifier) use (&$quoted): string {
+            $quoted[] = $identifier;
+
+            return $identifier;
+        });
         $listQueryBuilder->method('andWhere')
             ->willReturnCallback(function () use (&$listAndWhereCalled, $listQueryBuilder): QueryBuilder {
                 $listAndWhereCalled = true;
@@ -887,38 +892,20 @@ final class RecordServiceTest extends TestCase
         $countQueryBuilder->method('andWhere')->willReturnSelf();
         $countQueryBuilder->method('executeQuery')->willReturn($countResult);
 
-        // Subquery builder for the `pages` table used to resolve accessible pages.
-        $pagesQueryBuilder = $this->createQueryBuilderStub();
-        $pagesQueryBuilder->method('select')->willReturnSelf();
-        $pagesQueryBuilder->method('from')->willReturnSelf();
-        $pagesQueryBuilder->method('where')->willReturnSelf();
-        $pagesQueryBuilder->method('getSQL')->willReturn('SELECT uid FROM pages WHERE PERMS_CLAUSE');
-
         $callCount = 0;
         $connectionPool = $this->createStub(ConnectionPool::class);
         $connectionPool->method('getQueryBuilderForTable')
-            ->willReturnCallback(function (string $table) use (
-                &$callCount,
-                &$requestedTables,
-                $listQueryBuilder,
-                $countQueryBuilder,
-                $pagesQueryBuilder,
-            ): QueryBuilder {
-                $requestedTables[] = $table;
+            ->willReturnCallback(function () use (&$callCount, $listQueryBuilder, $countQueryBuilder): QueryBuilder {
                 $callCount++;
 
-                return match ($callCount) {
-                    1 => $listQueryBuilder,
-                    2 => $countQueryBuilder,
-                    default => $pagesQueryBuilder,
-                };
+                return $callCount === 1 ? $listQueryBuilder : $countQueryBuilder;
             });
 
         $service = new RecordService($connectionPool, new WorkspaceContextService(), $this->createEditorPermissionService(), $this->createMmRelationResolver());
         $service->search('tt_content', ['header' => ['operator' => 'eq', 'value' => 'x']], 20, 0, ['uid', 'header']);
 
         // The non-page table read must build a `pages` subquery and constrain the main query by it.
-        self::assertContains('pages', $requestedTables);
+        self::assertContains('pages', $quoted);
         self::assertTrue($listAndWhereCalled);
     }
 
@@ -936,7 +923,7 @@ final class RecordServiceTest extends TestCase
             ->willReturnCallback(static fn(string $field, mixed $value): string => $field . ' = ' . $value);
         $expressionBuilder->method('in')
             ->willReturnCallback(
-                static fn(string $field, string|array $value): string => $field . ' IN (' . (is_string($value) ? $value : '') . ')',
+                static fn(string $field, string|array $value): string => $field . ' IN (' . (is_array($value) ? implode(',', $value) : $value) . ')',
             );
         $expressionBuilder->method('and')
             ->willReturnCallback(static fn(...$parts): CompositeExpression => CompositeExpression::and(...$parts));
@@ -949,6 +936,7 @@ final class RecordServiceTest extends TestCase
 
         $listQueryBuilder = $this->createStub(QueryBuilder::class);
         $listQueryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
+        $listQueryBuilder->method('quoteIdentifier')->willReturnArgument(0);
         $listQueryBuilder->method('expr')->willReturn($expressionBuilder);
         $listQueryBuilder->method('createNamedParameter')
             ->willReturnCallback(static fn(mixed $value): string => is_array($value) ? implode(',', $value) : (string) $value);
@@ -966,11 +954,6 @@ final class RecordServiceTest extends TestCase
         $countQueryBuilder->method('andWhere')->willReturnSelf();
         $countQueryBuilder->method('executeQuery')->willReturn($countResult);
 
-        $pagesQueryBuilder = $this->createQueryBuilderStub();
-        $pagesQueryBuilder->method('select')->willReturnSelf();
-        $pagesQueryBuilder->method('from')->willReturnSelf();
-        $pagesQueryBuilder->method('getSQL')->willReturn('SELECT uid FROM pages WHERE PERMS_CLAUSE');
-
         $callCount = 0;
         $connectionPool = $this->createStub(ConnectionPool::class);
         $connectionPool->method('getQueryBuilderForTable')
@@ -978,15 +961,10 @@ final class RecordServiceTest extends TestCase
                 &$callCount,
                 $listQueryBuilder,
                 $countQueryBuilder,
-                $pagesQueryBuilder,
             ): QueryBuilder {
                 $callCount++;
 
-                return match ($callCount) {
-                    1 => $listQueryBuilder,
-                    2 => $countQueryBuilder,
-                    default => $pagesQueryBuilder,
-                };
+                return $callCount === 1 ? $listQueryBuilder : $countQueryBuilder;
             });
 
         $service = new RecordService($connectionPool, new WorkspaceContextService(), $this->createEditorPermissionService(), $this->createMmRelationResolver());
@@ -997,28 +975,31 @@ final class RecordServiceTest extends TestCase
         // not the page subquery alone.
         self::assertIsArray($capturedOrParts);
         self::assertSame('pid = 0', $capturedOrParts[0]);
-        self::assertSame('((pid IN (SELECT uid FROM pages WHERE PERMS_CLAUSE)) AND (pid IN (1,2)))', (string) $capturedOrParts[1]);
+        $accessible = (string) $capturedOrParts[1];
+        self::assertStringContainsString('(pid IN (SELECT readable.uid FROM pages readable WHERE ', $accessible);
+        self::assertStringContainsString(' AND (pid IN (WITH RECURSIVE mounted (uid) AS (', $accessible);
+        self::assertStringContainsString('WHERE subpage.uid IN (1,2) UNION SELECT', $accessible);
     }
 
     public function testFindExistingUidsConstrainsNonPageTableToAccessiblePagesForNonAdmin(): void
     {
-        [$requestedTables, $andWhereCalled] = $this->runNonAdminHelperQuery(
+        [$quoted, $andWhereCalled] = $this->runNonAdminHelperQuery(
             static fn(RecordService $service) => $service->findExistingUids('tt_content', [1, 2, 3]),
         );
 
         // UID probing must honour the page-permission constraint, otherwise batch-tool "skipped"
         // responses become an existence oracle for records on restricted pages.
-        self::assertContains('pages', $requestedTables);
+        self::assertContains('pages', $quoted);
         self::assertTrue($andWhereCalled);
     }
 
     public function testFindTranslationsConstrainsNonPageTableToAccessiblePagesForNonAdmin(): void
     {
-        [$requestedTables, $andWhereCalled] = $this->runNonAdminHelperQuery(
+        [$quoted, $andWhereCalled] = $this->runNonAdminHelperQuery(
             static fn(RecordService $service) => $service->findTranslations('tt_content', 42, 'sys_language_uid', 'l18n_parent'),
         );
 
-        self::assertContains('pages', $requestedTables);
+        self::assertContains('pages', $quoted);
         self::assertTrue($andWhereCalled);
     }
 
@@ -1031,7 +1012,7 @@ final class RecordServiceTest extends TestCase
      */
     private function runNonAdminHelperQuery(callable $call): array
     {
-        $requestedTables = [];
+        $quoted = [];
         $andWhereCalled = false;
 
         $result = $this->createStub(Result::class);
@@ -1051,30 +1032,19 @@ final class RecordServiceTest extends TestCase
                 return $mainQueryBuilder;
             });
 
-        $pagesQueryBuilder = $this->createQueryBuilderStub();
-        $pagesQueryBuilder->method('select')->willReturnSelf();
-        $pagesQueryBuilder->method('from')->willReturnSelf();
-        $pagesQueryBuilder->method('getSQL')->willReturn('SELECT uid FROM pages WHERE PERMS_CLAUSE');
+        $mainQueryBuilder->method('quoteIdentifier')->willReturnCallback(static function (string $identifier) use (&$quoted): string {
+            $quoted[] = $identifier;
 
-        $callCount = 0;
+            return $identifier;
+        });
+
         $connectionPool = $this->createStub(ConnectionPool::class);
-        $connectionPool->method('getQueryBuilderForTable')
-            ->willReturnCallback(function (string $table) use (
-                &$callCount,
-                &$requestedTables,
-                $mainQueryBuilder,
-                $pagesQueryBuilder,
-            ): QueryBuilder {
-                $requestedTables[] = $table;
-                $callCount++;
-
-                return $callCount === 1 ? $mainQueryBuilder : $pagesQueryBuilder;
-            });
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($mainQueryBuilder);
 
         $service = new RecordService($connectionPool, new WorkspaceContextService(), $this->createEditorPermissionService(), $this->createMmRelationResolver());
         $call($service);
 
-        return [$requestedTables, $andWhereCalled];
+        return [$quoted, $andWhereCalled];
     }
 
     public function testFindByUidConfinesPagesReadsToWebmountsForNonAdmin(): void
@@ -1082,7 +1052,9 @@ final class RecordServiceTest extends TestCase
         $andWhereConditions = $this->capturePagesAndWhereConditions([7, 9]);
 
         // ACL SHOW alone is not enough — the page must also sit inside the user's webmounts.
-        self::assertContains('uid IN (7,9)', $andWhereConditions);
+        self::assertCount(1, $andWhereConditions);
+        self::assertStringStartsWith('uid IN (WITH RECURSIVE mounted (uid) AS (', $andWhereConditions[0]);
+        self::assertStringContainsString('WHERE subpage.uid IN (7,9) UNION SELECT', $andWhereConditions[0]);
     }
 
     public function testFindByUidDeniesPagesReadsWithoutWebmountsForNonAdmin(): void
@@ -1098,17 +1070,26 @@ final class RecordServiceTest extends TestCase
         $andWhereConditions = $this->capturePagesAndWhereConditions([7, 9], versions: true);
 
         // The version of a mount point is not itself among the webmount pages, the live page is.
-        self::assertSame(['((uid IN (7,9)) OR (t3ver_oid IN (7,9)))'], $andWhereConditions);
+        self::assertCount(1, $andWhereConditions);
+        self::assertStringStartsWith('((uid IN (WITH RECURSIVE ', $andWhereConditions[0]);
+        self::assertStringContainsString(') OR (t3ver_oid IN (WITH RECURSIVE ', $andWhereConditions[0]);
+    }
+
+    public function testAMountOnTheRootStartsWithThePagesOnIt(): void
+    {
+        $andWhereConditions = $this->capturePagesAndWhereConditions([0]);
+
+        self::assertStringContainsString('WHERE (subpage.uid IN (0) OR (subpage.pid = 0 AND (', $andWhereConditions[0]);
     }
 
     /**
-     * Run a non-admin findByUid('pages', …) with the given webmount page ids and return every
+     * Run a non-admin findByUid('pages', …) with the given webmounts and return every
      * condition string passed to andWhere().
      *
-     * @param list<int> $webmountPageIds
+     * @param list<int> $webmounts
      * @return list<string>
      */
-    private function capturePagesAndWhereConditions(array $webmountPageIds, bool $versions = false): array
+    private function capturePagesAndWhereConditions(array $webmounts, bool $versions = false): array
     {
         $andWhereConditions = [];
 
@@ -1118,7 +1099,7 @@ final class RecordServiceTest extends TestCase
         $expressionBuilder = $this->createStub(ExpressionBuilder::class);
         $expressionBuilder->method('in')
             ->willReturnCallback(
-                static fn(string $field, string|array $value): string => $field . ' IN (' . (is_string($value) ? $value : '') . ')',
+                static fn(string $field, string|array $value): string => $field . ' IN (' . (is_array($value) ? implode(',', $value) : $value) . ')',
             );
         $expressionBuilder->method('eq')
             ->willReturnCallback(static fn(string $field, mixed $value): string => $field . ' = ' . $value);
@@ -1129,6 +1110,7 @@ final class RecordServiceTest extends TestCase
         $queryBuilder = $this->createStub(QueryBuilder::class);
         $queryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
         $queryBuilder->method('expr')->willReturn($expressionBuilder);
+        $queryBuilder->method('quoteIdentifier')->willReturnArgument(0);
         $queryBuilder->method('createNamedParameter')
             ->willReturnCallback(static fn(mixed $value): string => is_array($value) ? implode(',', $value) : (string) $value);
         $queryBuilder->method('select')->willReturnSelf();
@@ -1153,7 +1135,7 @@ final class RecordServiceTest extends TestCase
         $permissionService->method('canSelectTable')->willReturn(true);
         $permissionService->method('isAdmin')->willReturn(false);
         $permissionService->method('getUserAspect')->willReturn(new UserAspect());
-        $permissionService->method('getWebmountPageIds')->willReturn($webmountPageIds);
+        $permissionService->method('getWebmounts')->willReturn($webmounts);
 
         $service = new RecordService($connectionPool, new WorkspaceContextService(), $permissionService, $this->createMmRelationResolver());
         if ($versions) {
@@ -1205,7 +1187,7 @@ final class RecordServiceTest extends TestCase
 
     public function testCountConstrainsNonPageTableToAccessiblePagesForNonAdmin(): void
     {
-        $requestedTables = [];
+        $quoted = [];
         $andWhereCalled = false;
 
         $countResult = $this->createStub(Result::class);
@@ -1222,32 +1204,21 @@ final class RecordServiceTest extends TestCase
                 return $countQueryBuilder;
             });
 
-        $pagesQueryBuilder = $this->createQueryBuilderStub();
-        $pagesQueryBuilder->method('select')->willReturnSelf();
-        $pagesQueryBuilder->method('from')->willReturnSelf();
-        $pagesQueryBuilder->method('getSQL')->willReturn('SELECT uid FROM pages WHERE PERMS_CLAUSE');
+        $countQueryBuilder->method('quoteIdentifier')->willReturnCallback(static function (string $identifier) use (&$quoted): string {
+            $quoted[] = $identifier;
 
-        $callCount = 0;
+            return $identifier;
+        });
+
         $connectionPool = $this->createStub(ConnectionPool::class);
-        $connectionPool->method('getQueryBuilderForTable')
-            ->willReturnCallback(function (string $table) use (
-                &$callCount,
-                &$requestedTables,
-                $countQueryBuilder,
-                $pagesQueryBuilder,
-            ): QueryBuilder {
-                $requestedTables[] = $table;
-                $callCount++;
-
-                return $callCount === 1 ? $countQueryBuilder : $pagesQueryBuilder;
-            });
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($countQueryBuilder);
 
         $service = new RecordService($connectionPool, new WorkspaceContextService(), $this->createEditorPermissionService(), $this->createMmRelationResolver());
         $service->count('tt_content', 5);
 
         // count() must honour the same page-permission constraint as search()/findByPid():
         // a `pages` subquery is built and the count query is constrained by it.
-        self::assertContains('pages', $requestedTables);
+        self::assertContains('pages', $quoted);
         self::assertTrue($andWhereCalled);
     }
 
@@ -1891,7 +1862,7 @@ final class RecordServiceTest extends TestCase
         $permissionService->method('canSelectTable')->willReturn(true);
         $permissionService->method('isAdmin')->willReturn(false);
         $permissionService->method('getUserAspect')->willReturn(new UserAspect());
-        $permissionService->method('getWebmountPageIds')->willReturn([1, 2]);
+        $permissionService->method('getWebmounts')->willReturn([1, 2]);
 
         return $permissionService;
     }
