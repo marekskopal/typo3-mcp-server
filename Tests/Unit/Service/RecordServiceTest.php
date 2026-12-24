@@ -1734,6 +1734,44 @@ final class RecordServiceTest extends TestCase
         self::assertTrue($languageConstraint, 'translations must not count as a position of their own');
     }
 
+    public function testFindExistingUidsAcceptsAMovedRecordByItsLiveUid(): void
+    {
+        $service = new RecordService(
+            // Only the move pointer is on a readable page.
+            $this->createOverlayConnectionPool([['uid' => 95, 't3ver_oid' => 88], ['uid' => 12, 't3ver_oid' => 0]]),
+            $this->createWorkspaceContext([]),
+            $this->createAllowingPermissionService(),
+            $this->createMmRelationResolver(),
+        );
+
+        self::assertSame([88, 12], $service->findExistingUids('tt_content', [88, 12, 40]));
+        self::assertSame([95], $service->findExistingUids('tt_content', [95]));
+    }
+
+    public function testFindByUidFallsBackToTheMovePointerInAWorkspace(): void
+    {
+        $result = $this->createStub(Result::class);
+        $result->method('fetchAssociative')->willReturn(false);
+        $result->method('fetchAllAssociative')->willReturn([['uid' => 95, 'title' => 'Moved', 't3ver_oid' => 88]]);
+
+        $queryBuilder = $this->createQueryBuilderStub();
+        foreach (['select', 'addSelect', 'from', 'where'] as $method) {
+            $queryBuilder->method($method)->willReturnSelf();
+        }
+        $queryBuilder->method('executeQuery')->willReturn($result);
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
+
+        $service = new RecordService(
+            $connectionPool,
+            $this->createWorkspaceContext([]),
+            $this->createAllowingPermissionService(),
+            $this->createMmRelationResolver(),
+        );
+
+        self::assertSame('Moved', $service->findByUid('tt_content', 88, ['uid', 'title'])['title'] ?? null);
+    }
+
     public function testFindLastSortedUidSkipsARecordMovedAwayInTheWorkspace(): void
     {
         $GLOBALS['TCA']['tt_content'] = ['ctrl' => ['sortby' => 'sorting'], 'columns' => []];

@@ -60,16 +60,40 @@ readonly class RecordService
             ->executeQuery()
             ->fetchAssociative();
 
-        if ($row === false) {
-            return null;
-        }
-
-        $overlaid = $this->workspaceContext->overlay($table, $row);
+        $overlaid = $row === false
+            ? $this->findMovedByUid($table, $uid, $fields)
+            : $this->workspaceContext->overlay($table, $row);
         if ($overlaid === null) {
             return null;
         }
 
         return $this->present($table, $this->mmRelationResolver->resolve($table, $overlaid, $fields));
+    }
+
+    /**
+     * A record moved in the workspace from a page the user may not read to one they may. The lists
+     * show it there under its live uid, whose own row is still on the old page.
+     *
+     * @param list<string> $fields
+     * @return array<string, mixed>|null
+     */
+    private function findMovedByUid(string $table, int $uid, array $fields): ?array
+    {
+        if (!$this->overlayApplies($table)) {
+            return null;
+        }
+
+        $queryBuilder = $this->connectionPool->getQueryBuilderForTable($table);
+        $queryBuilder->getRestrictions()->removeAll();
+        $this->workspaceContext->applyRestriction($queryBuilder, $table);
+        $queryBuilder
+            ->select(...$fields)
+            ->addSelect('uid', 't3ver_oid')
+            ->from($table)
+            ->where($queryBuilder->expr()->eq('t3ver_oid', $queryBuilder->createNamedParameter($uid, ParameterType::INTEGER)));
+        $this->applyPageReadConstraint($queryBuilder, $table, true);
+
+        return $this->workspaceContext->overlayList($table, $queryBuilder->executeQuery()->fetchAllAssociative())[0] ?? null;
     }
 
     /** Whether pages_get would return the page. False for a missing page too, so callers can answer both alike. */
@@ -164,26 +188,38 @@ readonly class RecordService
         $queryBuilder->getRestrictions()->removeAll();
         $this->workspaceContext->applyRestriction($queryBuilder, $table);
 
+        $given = $queryBuilder->createNamedParameter($uids, ArrayParameterType::INTEGER);
+        $overlayApplies = $this->overlayApplies($table);
         $queryBuilder
             ->select('uid')
             ->from($table)
-            ->where($queryBuilder->expr()->in(
-                'uid',
-                $queryBuilder->createNamedParameter($uids, ArrayParameterType::INTEGER),
-            ));
+            ->where($overlayApplies
+                // A moved record can be on a page the user may read while its live row is not.
+                ? $queryBuilder->expr()->or(
+                    $queryBuilder->expr()->in('uid', $given),
+                    $queryBuilder->expr()->in('t3ver_oid', $given),
+                )
+                : $queryBuilder->expr()->in('uid', $given));
+        if ($overlayApplies) {
+            $queryBuilder->addSelect('t3ver_oid');
+        }
+
         // Records on pages the user may not show must not be probeable here either, otherwise
         // batch-tool "skipped" responses become a UID existence oracle for restricted pages.
-        $this->applyPageReadConstraint($queryBuilder, $table);
+        $this->applyPageReadConstraint($queryBuilder, $table, $overlayApplies);
 
         $rows = $queryBuilder
             ->executeQuery()
             ->fetchAllAssociative();
 
         // A record deleted in the workspace still has its live row; only the overlay drops it.
-        /** @var list<array{uid: int|string}> $existing */
+        /** @var list<array{uid: int|string, t3ver_oid?: int|string}> $existing */
         $existing = $this->workspaceContext->overlayMany($table, $rows);
 
-        $existingUids = array_map(static fn(array $row): int => (int) $row['uid'], $existing);
+        $existingUids = [];
+        foreach ($existing as $row) {
+            array_push($existingUids, (int) $row['uid'], (int) ($row['t3ver_oid'] ?? 0));
+        }
 
         return array_values(array_unique(array_intersect($uids, $existingUids)));
     }
@@ -227,8 +263,8 @@ readonly class RecordService
             ->from($table)
             ->where($queryBuilder->expr()->eq('pid', $queryBuilder->createNamedParameter($pid, ParameterType::INTEGER)));
 
-        $this->applyPageReadConstraint($queryBuilder, $table);
-        $this->applyPageReadConstraint($countQueryBuilder, $table);
+        $this->applyPageReadConstraint($queryBuilder, $table, $this->overlayApplies($table));
+        $this->applyPageReadConstraint($countQueryBuilder, $table, $this->overlayApplies($table));
 
         if ($sysLanguageUid !== null && $languageField !== null) {
             $countQueryBuilder->andWhere(
@@ -309,8 +345,8 @@ readonly class RecordService
         $queryBuilder->select(...$fields)->from($table);
         $countQueryBuilder->count('uid')->from($table);
 
-        $this->applyPageReadConstraint($queryBuilder, $table);
-        $this->applyPageReadConstraint($countQueryBuilder, $table);
+        $this->applyPageReadConstraint($queryBuilder, $table, $this->overlayApplies($table));
+        $this->applyPageReadConstraint($countQueryBuilder, $table, $this->overlayApplies($table));
 
         if ($pid !== null) {
             $queryBuilder->andWhere(
@@ -323,8 +359,8 @@ readonly class RecordService
 
         $this->assertNoMMConditions($table, $searchConditions);
         foreach ($searchConditions as $field => $condition) {
-            $this->applyCondition($queryBuilder, $field, $condition);
-            $this->applyCondition($countQueryBuilder, $field, $condition);
+            $this->applyCondition($queryBuilder, $table, $field, $condition);
+            $this->applyCondition($countQueryBuilder, $table, $field, $condition);
         }
 
         $queryBuilder->orderBy($orderBy ?? 'uid', $orderDirection);
@@ -418,6 +454,9 @@ readonly class RecordService
      * content across the whole installation. Admins keep unrestricted access (matching core).
      * For `pages` the perms clause is applied directly; other tables are constrained to rows whose
      * page (pid) the user may show.
+     *
+     * @param bool $versions also accept a version of a page the user may reach. The webmount pages
+     *     hold live uids, and need not know a version made since they were read.
      */
     private function applyPageReadConstraint(QueryBuilder $queryBuilder, string $table, bool $versions = false): void
     {
@@ -489,13 +528,30 @@ readonly class RecordService
     }
 
     /** @param array{operator: string, value: string} $condition */
-    private function applyCondition(QueryBuilder $queryBuilder, string $field, array $condition): void
+    private function applyCondition(QueryBuilder $queryBuilder, string $table, string $field, array $condition): void
+    {
+        if ($field !== 'uid' || !$this->overlayApplies($table)) {
+            $queryBuilder->andWhere($this->buildCondition($queryBuilder, $field, $condition));
+
+            return;
+        }
+
+        // A moved record is found as its move pointer and returned under its live uid, so that is the one to compare.
+        $expr = $queryBuilder->expr();
+        $queryBuilder->andWhere($expr->or(
+            $expr->and($expr->eq('t3ver_oid', 0), $this->buildCondition($queryBuilder, 'uid', $condition)),
+            $expr->and($expr->gt('t3ver_oid', 0), $this->buildCondition($queryBuilder, 't3ver_oid', $condition)),
+        ));
+    }
+
+    /** @param array{operator: string, value: string} $condition */
+    private function buildCondition(QueryBuilder $queryBuilder, string $field, array $condition): string
     {
         $operator = $condition['operator'];
         $value = $condition['value'];
         $expr = $queryBuilder->expr();
 
-        $queryBuilder->andWhere(match ($operator) {
+        return match ($operator) {
             'eq' => $expr->eq($field, $queryBuilder->createNamedParameter($value)),
             'neq' => $expr->neq($field, $queryBuilder->createNamedParameter($value)),
             'gt' => $expr->gt($field, $queryBuilder->createNamedParameter($value)),
@@ -527,7 +583,7 @@ readonly class RecordService
                 ),
                 1718100001,
             ),
-        });
+        };
     }
 
     /**
@@ -555,7 +611,7 @@ readonly class RecordService
             $queryBuilder->count('uid')->from($table);
         }
 
-        $this->applyPageReadConstraint($queryBuilder, $table);
+        $this->applyPageReadConstraint($queryBuilder, $table, $this->overlayApplies($table));
 
         if ($pid !== null) {
             $queryBuilder->andWhere(
@@ -565,7 +621,7 @@ readonly class RecordService
 
         $this->assertNoMMConditions($table, $searchConditions);
         foreach ($searchConditions as $field => $condition) {
-            $this->applyCondition($queryBuilder, $field, $condition);
+            $this->applyCondition($queryBuilder, $table, $field, $condition);
         }
 
         if ($this->overlayApplies($table)) {

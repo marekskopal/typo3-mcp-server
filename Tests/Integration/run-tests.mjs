@@ -1249,6 +1249,14 @@ class IntegrationTestRunner {
         expect('a record is on its new page under its live uid', await uids(to), [z]);
         expect('content_search finds it once',
             (await this.callTool('content_search', { search: 'z moved', pageId: to })).records.map(r => r.uid), [z]);
+        const byUid = async (uid) => (await this.callTool('record_search', {
+            tableName: 'tt_content', search: JSON.stringify({ uid }),
+        })).records.map(r => r.uid);
+        expect('record_search by uid finds it', await byUid([x, z]), [x, z]);
+        expect('record_search by uid can exclude it', await byUid({ in: `${x},${y}` }), [x, y]);
+        expect('record_count by uid', (await this.callTool('record_count', {
+            tableName: 'tt_content', search: JSON.stringify({ uid: { eq: String(z) } }),
+        })).count, 1);
         expect('record_count on the old page', (await this.callTool('record_count', { tableName: 'tt_content', pid: from })).count, 2);
         expect('record_count on the new page', (await this.callTool('record_count', { tableName: 'tt_content', pid: to })).count, 1);
         expect('its file reference is listed once',
@@ -2086,6 +2094,8 @@ class IntegrationTestRunner {
 
         await this.callTool('workspace_switch', { workspaceId: 1 });
         try {
+            // Fills the per-process list of the editor's pages, which cannot know the version made by the move.
+            await this.callTool('pages_list', { pid: 1 });
             await this.callTool('pages_move', { uid: 81, afterUid: 80 });
             await this.callTool('pages_update', { uid: 81, fields: JSON.stringify({ title: 'Edited after the move' }) });
             this.check('fixture: the page is moved in the workspace', (await change())?.state === 'movePointer', `got ${JSON.stringify(await change())}`);
@@ -2102,6 +2112,7 @@ class IntegrationTestRunner {
             `state ${(await change())?.state}, title ${(await this.callToolSafe('pages_get', { uid: 81 }))?.title}, error ${error}`);
 
             await this.checkChangesOutsideTheWebmount();
+            await this.checkRecordMovedIntoTheWebmount();
 
             const [hidden, missing] = [await refusal(91), await refusal(999999)];
             this.check('pages_delete answers alike for a hidden and a missing page', hidden !== null && hidden === missing, `hidden: ${hidden} / missing: ${missing}`);
@@ -2115,6 +2126,36 @@ class IntegrationTestRunner {
     }
 
     /** An admin changes page 91, outside the editor's webmount, in the same workspace; the editor must not learn of it. */
+    // The live row stays on a page the editor may not read; the lists name the record by its live uid.
+    async checkRecordMovedIntoTheWebmount() {
+        const admin = new IntegrationTestRunner('admin');
+        await admin.connect();
+        let uid = null;
+        try {
+            await admin.callTool('workspace_switch', { workspaceId: 0 });
+            uid = (await admin.callTool('content_create', { pid: 91, fields: JSON.stringify({ header: 'Moved into the mount', CType: 'text' }) })).uid;
+            await admin.callTool('workspace_switch', { workspaceId: 1 });
+            const before = await this.callTool('content_get', { uid });
+            this.check('content_get does not find a record outside the webmount', before.found === false, `got ${JSON.stringify(before).slice(0, 200)}`);
+            await admin.callTool('content_move', { uid, targetPid: 80 });
+
+            const listed = (await this.callTool('content_list', { pid: 80 })).records.filter(r => r.header === 'Moved into the mount');
+            this.check('content_list shows a record moved into the webmount', listed.length === 1 && listed[0].uid === uid, `got ${JSON.stringify(listed)}`);
+            const record = await this.callTool('content_get', { uid });
+            this.check('content_get finds it under the listed uid', record.uid === uid && record.pid === 80, `got ${JSON.stringify(record).slice(0, 200)}`);
+            const preview = await this.callToolSafe('record_delete_batch', { tableName: 'tt_content', uids: String(uid), dryRun: true });
+            this.check('batch tools find it under the listed uid', preview?.uids?.[0] === uid, `got ${JSON.stringify(preview)}`);
+        } finally {
+            const changes = await admin.callToolSafe('workspace_changes_list', { table: 'tt_content', limit: 500 });
+            for (const change of (changes?.tables?.tt_content ?? []).filter(c => c.liveUid === uid)) {
+                await admin.callToolSafe('workspace_discard', { table: 'tt_content', workspaceVersionUid: change.uid });
+            }
+            await admin.callToolSafe('workspace_switch', { workspaceId: 0 });
+            await admin.callToolSafe('content_delete', { uid });
+            await admin.disconnect();
+        }
+    }
+
     async checkChangesOutsideTheWebmount() {
         const admin = new IntegrationTestRunner('admin');
         await admin.connect();
