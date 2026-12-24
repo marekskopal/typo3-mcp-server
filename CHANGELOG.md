@@ -7,7 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Security
-- Revoking a token always ends its whole grant. When the token had already been replaced by a refresh, the revoke endpoint and "Revoke" in the backend module reported success, but the tokens that replaced it kept working.
+- Revoking a token always ends its whole grant. When the token had already been replaced by a refresh, the revoke endpoint and "Revoke" in the backend module reported success, but the tokens that replaced it kept working. A grant from before token families were introduced is covered from its next refresh on.
 - A revocation that runs at the same moment as a token refresh or a code exchange no longer misses the new tokens. Until now they could survive a password change, for example.
 - OAuth refuses a redirect URI whose host is a number that browsers turn into an IPv4 address, such as `https://3221226219/cb`, because the consent screen showed the number. Write the address as `192.0.2.235`.
 - `mcp:cleanup` keeps revoked tokens until their grant expires (`refreshTokenMaxLifetime`, 90 days by default). It deleted them at once, but they are what tells a stolen refresh token apart: when an already used one is presented again, the whole grant is revoked. After a cleanup, that token was only unknown and the grant stayed active. A grant from before 0.12.4 that never got an end date gets one at its next refresh. The table keeps more rows as a result, and a self-registered client without a valid token is removed later.

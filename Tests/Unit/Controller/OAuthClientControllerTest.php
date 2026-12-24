@@ -254,27 +254,33 @@ final class OAuthClientControllerTest extends TestCase
         $queryBuilder->method('where')->willReturnSelf();
         $queryBuilder->method('executeQuery')->willReturn($result);
 
-        /** @var list<array{0: string, 1: array<string, mixed>, 2: array<string, mixed>}> $updates */
-        $updates = [];
+        $calls = [];
         $connection = $this->createMock(Connection::class);
-        $connection->expects(self::exactly(2))
+        $connection->expects(self::once())
             ->method('update')
-            ->willReturnCallback(function (string $table, array $data, array $criteria) use (&$updates): int {
-                $updates[] = [$table, $data, $criteria];
+            ->with('tx_msmcpserver_oauth_client', ['deleted' => 1], ['uid' => 5])
+            ->willReturnCallback(static function () use (&$calls): int {
+                $calls[] = 'delete';
 
                 return 1;
+            });
+        $authorizationService = $this->createMock(AuthorizationService::class);
+        $authorizationService->expects(self::once())
+            ->method('revokeByClientId')
+            ->with('client-abc')
+            ->willReturnCallback(static function () use (&$calls): void {
+                $calls[] = 'revoke';
             });
 
         $connectionPool = $this->createStub(ConnectionPool::class);
         $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
         $connectionPool->method('getConnectionForTable')->willReturn($connection);
 
-        $controller = $this->createController(connectionPool: $connectionPool);
+        $controller = $this->createController(connectionPool: $connectionPool, authorizationService: $authorizationService);
         $response = $controller->deleteAction($request);
 
         self::assertSame(303, $this->getResponseStatusCode($response));
-        self::assertContains(['tx_msmcpserver_oauth_authorization', ['revoked' => 1], ['client_id' => 'client-abc']], $updates);
-        self::assertContains(['tx_msmcpserver_oauth_client', ['deleted' => 1], ['uid' => 5]], $updates);
+        self::assertSame(['revoke', 'delete'], $calls);
     }
 
     public function testDeleteActionRejectsZeroUid(): void

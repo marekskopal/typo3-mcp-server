@@ -255,8 +255,7 @@ readonly class OAuthClientController
         // deletion would not actually cut off the client's access.
         $clientId = $this->findClientId($uid);
         if ($clientId !== null) {
-            $authConnection = $this->connectionPool->getConnectionForTable(self::AUTHORIZATION_TABLE);
-            $authConnection->update(self::AUTHORIZATION_TABLE, ['revoked' => 1], ['client_id' => $clientId]);
+            $this->authorizationService->revokeByClientId($clientId);
         }
 
         $connection = $this->connectionPool->getConnectionForTable(self::TABLE);

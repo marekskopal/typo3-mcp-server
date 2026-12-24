@@ -225,15 +225,16 @@ readonly class AuthorizationService
             throw new \RuntimeException('Refresh grant has reached its maximum lifetime', 1712100025);
         }
 
+        $tokenFamily = $row['token_family'] !== '' ? $row['token_family'] : $this->startFamily((int) $row['uid']);
         if ($familyExpires === 0) {
-            $familyExpires = $this->startFamilyLifetime($row['token_family']);
+            $familyExpires = $this->startFamilyLifetime($tokenFamily);
         }
 
         // Store the new pair before retiring the old one, so the grant has an active row at every
         // moment. A revocation running in parallel (password change, disconnect, client deletion)
         // then either reaches the new row, or it was earlier and has revoked the old one, which the
         // UPDATE below notices. The other way round it could fall in between and miss the new pair.
-        $tokenPair = $this->issueTokenPair($clientId, (int) $row['be_user'], $row['token_family'], $familyExpires);
+        $tokenPair = $this->issueTokenPair($clientId, (int) $row['be_user'], $tokenFamily, $familyExpires);
 
         // Atomically rotate: flip the presented token to revoked only if it is still active.
         // The conditional `revoked = 0` guard closes the TOCTOU window between the SELECT above
@@ -246,11 +247,8 @@ readonly class AuthorizationService
         if ($affected === 0) {
             // Lost the race: another request already rotated or revoked this exact token. Per
             // OAuth 2.1 §6.1 treat concurrent reuse the same as replay of a rotated token and revoke
-            // the family. The new pair is revoked by its hash, as a legacy row has no family.
-            $connection->update(self::TABLE, [
-                'revoked' => 1,
-            ], ['refresh_token_hash' => hash('sha256', $tokenPair->refreshToken)]);
-            $this->revokeFamily($row['token_family']);
+            // the family, which includes the new pair.
+            $this->revokeFamily($tokenFamily);
 
             throw new \RuntimeException('Refresh token has been revoked', 1712100021);
         }
@@ -261,8 +259,38 @@ readonly class AuthorizationService
     /** Revoke every authorization belonging to a backend user (e.g. after a password change). */
     public function revokeByBackendUser(int $beUserUid): void
     {
+        $this->revokeWhere(['be_user' => $beUserUid]);
+    }
+
+    /** Revoke every authorization of a client (before it is deleted). */
+    public function revokeByClientId(string $clientId): void
+    {
+        $this->revokeWhere(['client_id' => $clientId]);
+    }
+
+    /**
+     * Runs the update twice for PostgreSQL, where a statement does not see rows committed after it
+     * started: the pair a parallel refresh stores before retiring the old one (see refreshToken()) can
+     * be too new for the first pass, but is always visible to the second.
+     *
+     * @param array<string, int|string> $criteria
+     */
+    private function revokeWhere(array $criteria): void
+    {
         $connection = $this->connectionPool->getConnectionForTable(self::TABLE);
-        $connection->update(self::TABLE, ['revoked' => 1], ['be_user' => $beUserUid]);
+        $connection->update(self::TABLE, ['revoked' => 1], $criteria);
+        $connection->update(self::TABLE, ['revoked' => 1], $criteria);
+    }
+
+    /** Puts a grant from before token families were introduced into one, so that it can be revoked as a whole. */
+    private function startFamily(int $uid): string
+    {
+        $tokenFamily = bin2hex(random_bytes(16));
+
+        $connection = $this->connectionPool->getConnectionForTable(self::TABLE);
+        $connection->update(self::TABLE, ['token_family' => $tokenFamily], ['uid' => $uid]);
+
+        return $tokenFamily;
     }
 
     /**
@@ -273,10 +301,8 @@ readonly class AuthorizationService
     {
         $familyExpires = time() + $this->refreshTokenMaxLifetime;
 
-        if ($tokenFamily !== '') {
-            $connection = $this->connectionPool->getConnectionForTable(self::TABLE);
-            $connection->update(self::TABLE, ['family_expires' => $familyExpires], ['token_family' => $tokenFamily]);
-        }
+        $connection = $this->connectionPool->getConnectionForTable(self::TABLE);
+        $connection->update(self::TABLE, ['family_expires' => $familyExpires], ['token_family' => $tokenFamily]);
 
         return $familyExpires;
     }
@@ -288,8 +314,7 @@ readonly class AuthorizationService
             return;
         }
 
-        $connection = $this->connectionPool->getConnectionForTable(self::TABLE);
-        $connection->update(self::TABLE, ['revoked' => 1], ['token_family' => $tokenFamily]);
+        $this->revokeWhere(['token_family' => $tokenFamily]);
     }
 
     public function validateAccessToken(string $accessToken): int
@@ -387,8 +412,7 @@ readonly class AuthorizationService
             return;
         }
 
-        $connection = $this->connectionPool->getConnectionForTable(self::TABLE);
-        $connection->update(self::TABLE, ['revoked' => 1], ['uid' => $uid]);
+        $this->revokeWhere(['uid' => $uid]);
     }
 
     private function issueTokenPair(string $clientId, int $beUserUid, string $tokenFamily, int $familyExpires): OAuthTokenPair

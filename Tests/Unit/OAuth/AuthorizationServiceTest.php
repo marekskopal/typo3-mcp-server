@@ -161,7 +161,7 @@ final class AuthorizationServiceTest extends TestCase
         ];
 
         $connection = $this->createMock(Connection::class);
-        $connection->expects(self::once())
+        $connection->expects(self::exactly(2))
             ->method('update')
             ->with('tx_msmcpserver_oauth_authorization', ['revoked' => 1], ['token_family' => 'fam-1']);
 
@@ -309,16 +309,14 @@ final class AuthorizationServiceTest extends TestCase
     }
 
     /** The new pair is stored first, so a revocation in between cannot miss it; the loser withdraws it. */
-    #[TestWith(['fam-1'])]
-    #[TestWith([''])]
-    public function testRefreshTokenWithdrawsNewPairWhenTokenWasRevokedMeanwhile(string $family): void
+    public function testRefreshTokenWithdrawsNewPairWhenTokenWasRevokedMeanwhile(): void
     {
         $calls = [];
         $service = $this->createServiceRecordingWrites([
             'uid' => 1,
             'client_id' => 'client-123',
             'be_user' => 42,
-            'token_family' => $family,
+            'token_family' => 'fam-1',
             'refresh_token_expires' => time() + 3600,
             'family_expires' => time() + 86400,
             'revoked' => 0,
@@ -333,8 +331,51 @@ final class AuthorizationServiceTest extends TestCase
 
         self::assertSame('insert', $calls[0][0] ?? null);
         self::assertSame(['update', ['uid' => 1, 'revoked' => 0]], $calls[1] ?? null);
-        self::assertSame(['update', ['refresh_token_hash' => $calls[0][1]['refresh_token_hash'] ?? null]], $calls[2] ?? null);
-        self::assertSame($family === '' ? null : ['update', ['token_family' => $family]], $calls[3] ?? null);
+        self::assertSame('fam-1', $calls[0][1]['token_family'] ?? null);
+        self::assertSame(['update', ['token_family' => 'fam-1']], $calls[2] ?? null);
+    }
+
+    /** Without a family, revoking the old token later could not reach the pair that replaced it. */
+    public function testRefreshTokenPutsLegacyGrantIntoFamily(): void
+    {
+        $family = null;
+        $inserted = null;
+        $connection = $this->createStub(Connection::class);
+        $connection->method('update')->willReturnCallback(
+            static function (string $table, array $data, array $criteria) use (&$family): int {
+                if ($criteria === ['uid' => 1]) {
+                    $family = $data['token_family'] ?? null;
+                }
+
+                return 1;
+            },
+        );
+        $connection->method('insert')->willReturnCallback(static function (string $table, array $data) use (&$inserted): int {
+            $inserted = $data;
+
+            return 1;
+        });
+
+        $service = new AuthorizationService(
+            $this->createConnectionPoolWithQueryAndConnection([
+                'uid' => 1,
+                'client_id' => 'client-123',
+                'be_user' => 42,
+                'token_family' => '',
+                'refresh_token_expires' => time() + 3600,
+                'family_expires' => 0,
+                'revoked' => 0,
+            ], $connection),
+            new PkceVerifier(),
+            $this->clientRepositoryFindingClient(),
+            $this->createStub(ExtensionConfiguration::class),
+        );
+        $service->refreshToken('some-refresh-token', 'client-123');
+
+        self::assertIsString($family);
+        self::assertNotSame('', $family);
+        self::assertIsArray($inserted);
+        self::assertSame($family, $inserted['token_family']);
     }
 
     public function testRefreshTokenRevokesFamilyWhenClientNoLongerExists(): void
@@ -352,7 +393,7 @@ final class AuthorizationServiceTest extends TestCase
         ];
 
         $connection = $this->createMock(Connection::class);
-        $connection->expects(self::once())
+        $connection->expects(self::exactly(2))
             ->method('update')
             ->with('tx_msmcpserver_oauth_authorization', ['revoked' => 1], ['token_family' => 'fam-1']);
 
@@ -389,7 +430,7 @@ final class AuthorizationServiceTest extends TestCase
         ];
 
         $connection = $this->createMock(Connection::class);
-        $connection->expects(self::once())
+        $connection->expects(self::exactly(2))
             ->method('update')
             ->with('tx_msmcpserver_oauth_authorization', ['revoked' => 1], ['token_family' => 'fam-1']);
 
@@ -486,9 +527,28 @@ final class AuthorizationServiceTest extends TestCase
         $service = $this->createServiceRecordingWrites(['uid' => 5, 'token_family' => $family], $calls);
 
         $service->revokeToken('some-token');
-        $service->revokeByUid(5);
-
         self::assertSame([['update', $criteria], ['update', $criteria]], $calls);
+
+        $calls = [];
+        $service->revokeByUid(5);
+        self::assertSame([['update', $criteria], ['update', $criteria]], $calls);
+    }
+
+    /** The second pass finds rows PostgreSQL hides from the first one. */
+    public function testRevokingByUserOrClientRunsTwice(): void
+    {
+        $calls = [];
+        $service = $this->createServiceRecordingWrites([], $calls);
+
+        $service->revokeByBackendUser(42);
+        $service->revokeByClientId('client-123');
+
+        self::assertSame([
+            ['update', ['be_user' => 42]],
+            ['update', ['be_user' => 42]],
+            ['update', ['client_id' => 'client-123']],
+            ['update', ['client_id' => 'client-123']],
+        ], $calls);
     }
 
     public function testRevokeTokenDoesNothingForUnknownToken(): void
