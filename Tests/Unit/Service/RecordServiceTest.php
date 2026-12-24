@@ -1075,6 +1075,12 @@ final class RecordServiceTest extends TestCase
         self::assertStringContainsString(') OR (t3ver_oid IN (WITH RECURSIVE ', $andWhereConditions[0]);
     }
 
+    public function testThePageTreeHonoursTheRestrictionsASiteEnforces(): void
+    {
+        // The container of a real query holds them, a hand-written condition would not.
+        self::assertStringContainsString('= mounted.uid WHERE (RESTRICTIONS))', $this->capturePagesAndWhereConditions([7])[0]);
+    }
+
     public function testAMountOnTheRootStartsWithThePagesOnIt(): void
     {
         $andWhereConditions = $this->capturePagesAndWhereConditions([0]);
@@ -1108,7 +1114,9 @@ final class RecordServiceTest extends TestCase
             ->willReturnCallback(static fn(string ...$parts): CompositeExpression => CompositeExpression::or(...$parts));
 
         $queryBuilder = $this->createStub(QueryBuilder::class);
-        $queryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
+        $restrictions = $this->createStub(QueryRestrictionContainerInterface::class);
+        $restrictions->method('buildExpression')->willReturn(CompositeExpression::and('RESTRICTIONS'));
+        $queryBuilder->method('getRestrictions')->willReturn($restrictions);
         $queryBuilder->method('expr')->willReturn($expressionBuilder);
         $queryBuilder->method('quoteIdentifier')->willReturnArgument(0);
         $queryBuilder->method('createNamedParameter')

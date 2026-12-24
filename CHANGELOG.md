@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - MCP access follows `[BE][adminOnly]` and `backend:lock`. An editor's token kept working while the backend was restricted to administrators or locked for maintenance. Over HTTP a user who is kept out now gets `403`, and `503` while the backend is locked, on `/mcp` and on the consent screen, so an open backend session can no longer be used to authorize a new client either. Existing tokens stay valid. The stdio transport is unchanged: TYPO3 already refuses every CLI command while `adminOnly` is `1` or `-1`.
 
 ### Changed
-- Reads by a non-admin are much faster on large sites. The database now walks the user's page tree itself, instead of receiving the UID of every page the user can reach with every query. On a tree of 30,000 pages an editor's `content_get` went from about 850 ms to 45 ms and `pages_tree` from 5.9 s to 0.7 s.
+- Reads by a non-admin are much faster on large sites. The database now walks the user's page tree itself, instead of receiving the UID of every page the user can reach with every query. On a tree of 30,000 pages an editor's `content_get` went from about 850 ms to 50 ms and `pages_tree` from 5.9 s to 0.8 s.
 
 ### Fixed
 - Over stdio, a page created by a non-admin can be read right away. It stayed invisible to them until the server was restarted.

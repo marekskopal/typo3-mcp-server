@@ -577,18 +577,18 @@ readonly class RecordService
      */
     private function buildReadablePageCondition(QueryBuilder $queryBuilder, string $alias): string
     {
-        $tables = [$alias => 'pages'];
-        $permission = GeneralUtility::makeInstance(
+        // The container of a real query on the table: removeAll() keeps the restrictions a site enforces
+        // through `additionalQueryRestrictions`.
+        $restrictions = $this->connectionPool->getQueryBuilderForTable('pages')->getRestrictions();
+        $restrictions->removeAll();
+        $restrictions->add(GeneralUtility::makeInstance(DeletedRestriction::class));
+        $restrictions->add(GeneralUtility::makeInstance(
             PagePermissionRestriction::class,
             $this->permissionService->getUserAspect(),
             Permission::PAGE_SHOW,
-        );
+        ));
 
-        return sprintf(
-            '(%s AND %s)',
-            GeneralUtility::makeInstance(DeletedRestriction::class)->buildExpression($tables, $queryBuilder->expr()),
-            $permission->buildExpression($tables, $queryBuilder->expr()),
-        );
+        return '(' . $restrictions->buildExpression([$alias => 'pages'], $queryBuilder->expr()) . ')';
     }
 
     /** @param array{operator: string, value: string} $condition */
