@@ -145,7 +145,7 @@ readonly class RecordService
     }
 
     /**
-     * Return the subset of UIDs that actually exist in the given table.
+     * Return the subset of UIDs that actually exist in the given table, in the order they were given.
      *
      * @param list<int> $uids
      * @return list<int>
@@ -181,7 +181,9 @@ readonly class RecordService
         /** @var list<array{uid: int|string}> $existing */
         $existing = $this->workspaceContext->overlayMany($table, $rows);
 
-        return array_map(static fn(array $row): int => (int) $row['uid'], $existing);
+        $existingUids = array_map(static fn(array $row): int => (int) $row['uid'], $existing);
+
+        return array_values(array_unique(array_intersect($uids, $existingUids)));
     }
 
     /**
@@ -324,6 +326,10 @@ readonly class RecordService
         }
 
         $queryBuilder->orderBy($orderBy ?? 'uid', $orderDirection);
+        if ($orderBy !== null && $orderBy !== 'uid') {
+            // Rows with equal values have no order of their own, so paging could skip or repeat them.
+            $queryBuilder->addOrderBy('uid', $orderDirection);
+        }
 
         if ($this->overlayApplies($table)) {
             return $this->paginateOverlaid($queryBuilder, $table, $limit, $offset, $fields);

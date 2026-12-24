@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Search terms with a backslash, such as a PHP namespace, match in all search tools and in `file_search`.
 - `file_search` no longer returns files that TYPO3 has marked as missing.
 - `file_list` and `file_search` treat a negative `offset` as 0.
+- Paging through a search sorted by a field with equal values no longer skips or repeats records. All search tools and `file_search` now sort by uid last.
+- `record_move_batch` and the generated `<prefix>_move_batch` tools keep the order in which the UIDs are given. The records ended up in reverse, or in the order the database returned them. The `migrate_content` prompt now also names the tool's real parameter, `targetPid`.
 - OAuth works with a redirect URI that has a query string. The authorization code was appended with a second `?`, so a client registered with e.g. `https://app.example/cb?tenant=1` never received it. A `state` of `0` is no longer dropped either.
 
 ## [1.7.2] - 2026-12-24

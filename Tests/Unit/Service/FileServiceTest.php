@@ -624,6 +624,7 @@ final class FileServiceTest extends TestCase
             $queryBuilder->method('setMaxResults')->willReturnSelf();
             $queryBuilder->method('setFirstResult')->willReturnSelf();
             $queryBuilder->method('orderBy')->willReturnSelf();
+            $queryBuilder->method('addOrderBy')->willReturnSelf();
             $queryBuilder->method('expr')->willReturn($this->createStub(ExpressionBuilder::class));
             $queryBuilder->method('createNamedParameter')->willReturn("'x'");
             $queryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
@@ -637,6 +638,36 @@ final class FileServiceTest extends TestCase
 
             self::assertSame([], $result['files']);
             self::assertSame(0, $result['total']);
+        } finally {
+            unset($GLOBALS['BE_USER']);
+        }
+    }
+
+    public function testSearchFilesBreaksTiesByUid(): void
+    {
+        $backendUser = $this->createStub(BackendUserAuthentication::class);
+        $backendUser->method('getFileStorages')->willReturn([7 => $this->createStub(ResourceStorage::class)]);
+        $GLOBALS['BE_USER'] = $backendUser;
+
+        try {
+            $result = $this->createStub(Result::class);
+            $result->method('fetchOne')->willReturn(0);
+            $result->method('fetchAllAssociative')->willReturn([]);
+
+            $queryBuilder = $this->createMock(QueryBuilder::class);
+            foreach (['select', 'count', 'from', 'andWhere', 'setMaxResults', 'setFirstResult'] as $method) {
+                $queryBuilder->method($method)->willReturnSelf();
+            }
+            $queryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
+            $queryBuilder->method('expr')->willReturn($this->createStub(ExpressionBuilder::class));
+            $queryBuilder->method('executeQuery')->willReturn($result);
+            $queryBuilder->expects(self::once())->method('orderBy')->with('name', 'ASC')->willReturnSelf();
+            $queryBuilder->expects(self::once())->method('addOrderBy')->with('uid', 'ASC')->willReturnSelf();
+
+            $connectionPool = $this->createStub(ConnectionPool::class);
+            $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
+
+            $this->createService(null, $connectionPool)->searchFiles(7, '', '', 20, 0);
         } finally {
             unset($GLOBALS['BE_USER']);
         }
@@ -668,6 +699,7 @@ final class FileServiceTest extends TestCase
             $queryBuilder->method('setMaxResults')->willReturnSelf();
             $queryBuilder->method('setFirstResult')->willReturnSelf();
             $queryBuilder->method('orderBy')->willReturnSelf();
+            $queryBuilder->method('addOrderBy')->willReturnSelf();
             $queryBuilder->method('expr')->willReturn($this->createStub(ExpressionBuilder::class));
             $queryBuilder->method('escapeLikeWildcards')
                 ->willReturnCallback(static fn(string $value): string => addcslashes($value, '_%'));
@@ -814,6 +846,7 @@ final class FileServiceTest extends TestCase
             $queryBuilder->method('setMaxResults')->willReturnSelf();
             $queryBuilder->method('setFirstResult')->willReturnSelf();
             $queryBuilder->method('orderBy')->willReturnSelf();
+            $queryBuilder->method('addOrderBy')->willReturnSelf();
             $queryBuilder->method('expr')->willReturn($expressionBuilder);
             $queryBuilder->method('createNamedParameter')
                 ->willReturnCallback(static fn(mixed $value): string => "'" . $value . "'");

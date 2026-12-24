@@ -546,6 +546,7 @@ readonly class FileService
             ->setMaxResults($limit)
             ->setFirstResult($offset)
             ->orderBy('name', 'ASC')
+            ->addOrderBy('uid', 'ASC')
             ->executeQuery()
             ->fetchAllAssociative();
 
