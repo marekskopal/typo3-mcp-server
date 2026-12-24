@@ -324,6 +324,10 @@ readonly class RecordService
         }
 
         $queryBuilder->orderBy($orderBy ?? 'uid', $orderDirection);
+        if ($orderBy !== null && $orderBy !== 'uid') {
+            // Rows with equal values have no order of their own, so paging could skip or repeat them.
+            $queryBuilder->addOrderBy('uid', $orderDirection);
+        }
 
         if ($this->overlayApplies($table)) {
             return $this->paginateOverlaid($queryBuilder, $table, $limit, $offset, $fields);

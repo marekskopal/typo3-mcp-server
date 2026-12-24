@@ -12,6 +12,7 @@ use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Service\WorkspaceContextService;
 use Mcp\Exception\ToolCallException;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use TYPO3\CMS\Core\Context\UserAspect;
@@ -561,6 +562,47 @@ final class RecordServiceTest extends TestCase
 
         self::assertSame($expectedRecords, $result['records']);
         self::assertSame(2, $result['total']);
+    }
+
+    /** @param list<array{string, string}> $expected */
+    #[DataProvider('searchOrderProvider')]
+    public function testSearchBreaksTiesByUid(?string $orderBy, string $direction, array $expected): void
+    {
+        $result = $this->createStub(Result::class);
+        $result->method('fetchOne')->willReturn(0);
+        $result->method('fetchAllAssociative')->willReturn([]);
+
+        $orders = [];
+        $queryBuilder = $this->createQueryBuilderStub();
+        foreach (['select', 'count', 'from', 'andWhere', 'setMaxResults', 'setFirstResult'] as $method) {
+            $queryBuilder->method($method)->willReturnSelf();
+        }
+        foreach (['orderBy', 'addOrderBy'] as $method) {
+            $queryBuilder->method($method)->willReturnCallback(
+                static function (string $field, ?string $order = null) use (&$orders, $queryBuilder): QueryBuilder {
+                    $orders[] = [$field, (string) $order];
+
+                    return $queryBuilder;
+                },
+            );
+        }
+        $queryBuilder->method('executeQuery')->willReturn($result);
+
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($queryBuilder);
+
+        $service = new RecordService($connectionPool, new WorkspaceContextService(), $this->createAllowingPermissionService(), $this->createMmRelationResolver());
+        $service->search('pages', [], 20, 0, ['uid', 'title'], null, $orderBy, $direction);
+
+        self::assertSame($expected, $orders);
+    }
+
+    /** @return iterable<string, array{string|null, string, list<array{string, string}>}> */
+    public static function searchOrderProvider(): iterable
+    {
+        yield 'a field that can repeat' => ['title', 'DESC', [['title', 'DESC'], ['uid', 'DESC']]];
+        yield 'uid itself' => ['uid', 'DESC', [['uid', 'DESC']]];
+        yield 'no field given' => [null, 'ASC', [['uid', 'ASC']]];
     }
 
     public function testSearchWithInvalidOrderDirectionDefaultsToAsc(): void

@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - MCP access follows `[BE][adminOnly]` and `backend:lock`. An editor's token kept working while the backend was restricted to administrators or locked for maintenance. Over HTTP a user who is kept out now gets `403`, and `503` while the backend is locked, on `/mcp` and on the consent screen, so an open backend session can no longer be used to authorize a new client either. Existing tokens stay valid. The stdio transport is unchanged: TYPO3 already refuses every CLI command while `adminOnly` is `1` or `-1`.
 
 ### Fixed
+- Paging through a search sorted by a field with equal values no longer skips or repeats records. All search tools and `file_search` now sort by uid last.
 - OAuth works with a redirect URI that has a query string. The authorization code was appended with a second `?`, so a client registered with e.g. `https://app.example/cb?tenant=1` never received it. A `state` of `0` is no longer dropped either.
 
 ## [1.7.2] - 2026-12-24

@@ -383,6 +383,24 @@ class IntegrationTestRunner {
         this.check('record_search: plain-text term matches the label field',
             (plain?.total ?? 0) >= 1 && plain.records.every(r => String(r.title).includes('Integration Test')),
             `got ${JSON.stringify(plain?.records?.map(r => r.title))}`);
+        // Equal values have no order of their own; paging must neither skip nor repeat a record.
+        const ties = [];
+        for (let i = 0; i < 7; i++) {
+            const args = { pid: pageUid ?? 1, fields: JSON.stringify({ header: 'Paging Tie', CType: 'text' }) };
+            ties.push((await this.callToolSafe('content_create', args))?.uid);
+        }
+        const paged = [];
+        for (let offset = 0; offset < 8; offset += 2) {
+            const page = await this.callToolSafe('content_search', {
+                search: 'Paging Tie', orderBy: 'header', orderDirection: 'DESC', limit: 2, offset,
+            });
+            paged.push(...(page?.records ?? []).map(r => r.uid));
+        }
+        const newestFirst = [...ties].sort((x, y) => y - x);
+        this.check('content_search: paging over equal values returns every record once, by uid',
+            paged.join() === newestFirst.join(), `expected ${newestFirst}, got ${paged}`);
+        await this.callToolSafe('record_delete_batch', { tableName: 'tt_content', uids: ties.join() });
+
         await this.testTool('pages_search', { search: 'Root' });
         await this.testTool('content_search', { pageId: pageUid ?? 1, search: 'Integration' });
     }
