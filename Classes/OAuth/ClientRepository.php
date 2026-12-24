@@ -53,7 +53,7 @@ readonly class ClientRepository
     private function isRegisterableRedirectUri(string $uri): bool
     {
         $parsed = parse_url($uri);
-        if ($parsed === false || !isset($parsed['scheme']) || isset($parsed['fragment'])) {
+        if ($parsed === false || !isset($parsed['scheme']) || !$this->isUnambiguousRedirectUri($uri)) {
             return false;
         }
 
@@ -71,6 +71,27 @@ readonly class ClientRepository
 
         // Private-use URI scheme for native apps must be reverse-domain (contain a dot).
         return str_contains($scheme, '.');
+    }
+
+    /**
+     * Whether parse_url() and a browser are certain to read the same target from the URI.
+     *
+     * They disagree on malformed ones: in `http://evil.example\@localhost/cb` PHP sees the host
+     * `localhost`, while a browser takes the backslash for a slash and goes to `evil.example`. So
+     * only printable ASCII without a backslash or a fragment passes, and an http(s) URI must have a
+     * plain host with nothing in front of it (no userinfo, no percent-encoding).
+     */
+    private function isUnambiguousRedirectUri(string $uri): bool
+    {
+        if (preg_match('/^[\x21-\x7E]+$/D', $uri) !== 1 || strpbrk($uri, '\\#') !== false) {
+            return false;
+        }
+
+        if (preg_match('/^https?:/i', $uri) !== 1) {
+            return true;
+        }
+
+        return preg_match('~^https?://(?:[a-z0-9._-]+|\[[0-9a-f:.]+])(?::\d+)?(?:[/?]|$)~Di', $uri) === 1;
     }
 
     /**
@@ -190,6 +211,12 @@ readonly class ClientRepository
 
     private function matchesRedirectUri(string $allowedUri, string $requestedUri): bool
     {
+        // Also covers clients registered before the check existed. Everything below, and the host on
+        // the consent screen, relies on parse_url() reading the URI as the browser will.
+        if (!$this->isUnambiguousRedirectUri($requestedUri)) {
+            return false;
+        }
+
         $allowedParsed = parse_url($allowedUri);
         $requestedParsed = parse_url($requestedUri);
 

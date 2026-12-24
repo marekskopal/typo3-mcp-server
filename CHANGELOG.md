@@ -14,6 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ### Fixed
 - OAuth works with a redirect URI that has a query string. The authorization code was appended with a second `?`, so a client registered with e.g. `https://app.example/cb?tenant=1` never received it. A `state` of `0` is no longer dropped either.
 
+## [1.7.2] - 2026-12-24
+
+### Security
+- OAuth refuses a redirect URI that PHP and browsers can read differently. With such a URI the redirect check and the consent screen saw a trusted host while the browser sent the authorization code to another one, so an attacker could obtain a token for a backend user who opened a prepared link and clicked "Authorize". A redirect URI must now be plain ASCII without a backslash, user name, password or fragment, and its host must not be percent-encoded. This is checked at registration and at every authorization, so it also covers clients that are already registered; write an international domain name in its `xn--` form.
+
 ## [1.7.1] - 2026-12-23
 
 ### Security

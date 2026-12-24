@@ -207,6 +207,79 @@ final class ClientRepositoryTest extends TestCase
         ]));
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function ambiguousRedirectUriProvider(): iterable
+    {
+        yield 'backslash before the host' => ['http://evil.example\\@localhost/cb'];
+        yield 'backslash in the path' => ['http://localhost/cb\\x'];
+        yield 'user' => ['http://evil.example@localhost/cb'];
+        yield 'user and password' => ['http://evil.example:80@localhost/cb'];
+        yield 'fragment' => ['http://localhost/cb#x'];
+        yield 'empty fragment' => ['http://localhost/cb#'];
+        yield 'tab' => ["http://localhost/\tcb"];
+        yield 'trailing newline' => ["http://localhost/cb\n"];
+        yield 'space' => ['http://localhost/cb x'];
+        yield 'non-ASCII' => ["http://evil.example\u{FF0F}@localhost/cb"];
+        yield 'percent-encoded host' => ['http://local%68ost/cb'];
+        yield 'empty port' => ['http://localhost:/cb'];
+        yield 'one slash' => ['http:/localhost/cb'];
+        yield 'three slashes' => ['http:///localhost/cb'];
+    }
+
+    #[DataProvider('ambiguousRedirectUriProvider')]
+    public function testAmbiguousRedirectUriIsNotRegisterable(string $uri): void
+    {
+        $repository = new ClientRepository($this->createStub(ConnectionPool::class));
+
+        self::assertNotNull($repository->validateRedirectUrisForRegistration([$uri]));
+        self::assertNotNull($repository->validateRedirectUrisForRegistration([str_replace('http:', 'https:', $uri)]));
+    }
+
+    #[DataProvider('ambiguousRedirectUriProvider')]
+    public function testAmbiguousRedirectUriMatchesNoClient(string $uri): void
+    {
+        // The URI itself is on the list too, as for a client registered before it was refused.
+        $repository = new ClientRepository($this->createConnectionPoolWithQueryResult([
+            'uid' => 1,
+            'client_id' => 'test-client-id',
+            'client_name' => 'Test Client',
+            'redirect_uris' => json_encode(['http://localhost/cb', $uri], JSON_THROW_ON_ERROR),
+            'be_user' => 0,
+        ]));
+
+        self::assertFalse($repository->validateRedirectUri('test-client-id', $uri));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function plainRedirectUriProvider(): iterable
+    {
+        yield 'https' => ['https://client.example/cb'];
+        yield 'no path' => ['https://client.example'];
+        yield 'port and query' => ['https://client.example:8443/cb?tenant=1&next=a@b'];
+        yield 'query without a path' => ['https://client.example?tenant=1'];
+        yield 'percent-encoded path' => ['https://client.example/a%20b'];
+        yield 'upper case' => ['HTTPS://Client.Example/cb'];
+        yield 'punycode' => ['https://xn--bcher-kva.example/cb'];
+        yield 'IPv6 loopback' => ['http://[::1]:3000/cb'];
+        yield 'private-use scheme' => ['com.example.app:/oauth'];
+        yield 'private-use scheme with authority' => ['com.example.app://oauth/cb'];
+    }
+
+    #[DataProvider('plainRedirectUriProvider')]
+    public function testPlainRedirectUriIsRegisterableAndMatches(string $uri): void
+    {
+        $repository = new ClientRepository($this->createConnectionPoolWithQueryResult([
+            'uid' => 1,
+            'client_id' => 'test-client-id',
+            'client_name' => 'Test Client',
+            'redirect_uris' => json_encode([$uri], JSON_THROW_ON_ERROR),
+            'be_user' => 0,
+        ]));
+
+        self::assertNull($repository->validateRedirectUrisForRegistration([$uri]));
+        self::assertTrue($repository->validateRedirectUri('test-client-id', $uri));
+    }
+
     public function testValidateRedirectUrisForRegistrationRejectsPlainHttpRemoteHost(): void
     {
         $repository = new ClientRepository($this->createStub(ConnectionPool::class));
