@@ -2098,6 +2098,16 @@ class IntegrationTestRunner {
         const change = async () => (await this.callTool('workspace_changes_list', { table: 'pages' }))
             .tables?.pages?.find(c => c.liveUid === 81);
 
+        // The pages an editor can reach used to be cached for the whole process, so a new one stayed out.
+        await this.callTool('pages_list', { pid: 80 });
+        const created = await this.callToolSafe('pages_create', { pid: 80, fields: JSON.stringify({ title: 'Created by the editor' }) });
+        const own = created?.uid ? await this.callToolSafe('pages_get', { uid: created.uid }) : null;
+        const ownListed = await this.callToolSafe('pages_list', { pid: 80 });
+        this.check('a page the editor creates is readable right away',
+            own?.title === 'Created by the editor' && ownListed?.records?.some(r => r.uid === created.uid) === true,
+            `created ${JSON.stringify(created)}, got ${JSON.stringify(own)?.slice(0, 200)}`);
+        await this.callToolSafe('pages_delete', { uid: created?.uid });
+
         await this.callTool('workspace_switch', { workspaceId: 1 });
         try {
             // Fills the per-process list of the editor's pages, which cannot know the version made by the move.

@@ -471,8 +471,8 @@ readonly class RecordService
      * For `pages` the perms clause is applied directly; other tables are constrained to rows whose
      * page (pid) the user may show.
      *
-     * @param bool $versions also accept a version of a page the user may reach. The webmount pages
-     *     hold live uids, and need not know a version made since they were read.
+     * @param bool $versions also accept a version of a page the user may reach, such as that of a
+     *     mount, which is not itself below one.
      */
     private function applyPageReadConstraint(QueryBuilder $queryBuilder, string $table, bool $versions = false): void
     {
@@ -500,13 +500,13 @@ readonly class RecordService
         }
 
         // Other tables are bound to a page via pid: restrict to rows whose page the user may show.
-        $pagesQueryBuilder = $this->connectionPool->getQueryBuilderForTable('pages');
-        $pagesQueryBuilder->getRestrictions()->removeAll();
-        $pagesQueryBuilder->getRestrictions()->add(GeneralUtility::makeInstance(DeletedRestriction::class));
-        $pagesQueryBuilder->getRestrictions()->add($restriction);
-        $pagesQueryBuilder
-            ->select('uid')
-            ->from('pages');
+        $readablePages = sprintf(
+            'SELECT %s FROM %s %s WHERE %s',
+            $queryBuilder->quoteIdentifier('readable.uid'),
+            $queryBuilder->quoteIdentifier('pages'),
+            $queryBuilder->quoteIdentifier('readable'),
+            $this->buildReadablePageCondition($queryBuilder, 'readable'),
+        );
 
         // Root-level records (pid 0, e.g. rootLevel tables like sys_redirect) sit outside the page
         // tree, so no perms_* ACL applies to them; they remain readable under the table-level grant
@@ -515,7 +515,7 @@ readonly class RecordService
             $queryBuilder->expr()->or(
                 $queryBuilder->expr()->eq('pid', $queryBuilder->createNamedParameter(0, ParameterType::INTEGER)),
                 $queryBuilder->expr()->and(
-                    $queryBuilder->expr()->in('pid', $pagesQueryBuilder->getSQL()),
+                    $queryBuilder->expr()->in('pid', $readablePages),
                     $this->buildWebmountCondition($queryBuilder, 'pid'),
                 ),
             ),
@@ -523,24 +523,72 @@ readonly class RecordService
     }
 
     /**
-     * Condition confining a page reference to the user's webmounts. The perms_* ACL alone is not
-     * enough: the backend additionally restricts every non-admin to the page trees mounted for
-     * them, so a page whose ACL would grant SHOW is still invisible outside those mounts.
-     * Only called for non-admins (admins skip the read constraint entirely).
+     * Confines $field to the user's webmounts and every page below them the user may show. A page the
+     * user may not show is pruned with its whole subtree, as in the backend page tree; the mounts
+     * themselves always count (as in core's live search, DatabaseRecordProvider::getPageIdList()).
+     *
+     * The perms_* ACL alone is not enough: a page whose ACL grants SHOW is still invisible in the
+     * backend outside the mounts. Only called for non-admins, admins skip the constraint entirely.
+     *
+     * The database walks the tree. PermissionService::getWebmountPageIds() returns the same pages, but
+     * needs a query per level, and binding tens of thousands of uids made every read slow (TMS-30).
      */
     private function buildWebmountCondition(QueryBuilder $queryBuilder, string $field): string
     {
-        $webmountPageIds = $this->permissionService->getWebmountPageIds() ?? [];
+        $webmounts = $this->permissionService->getWebmounts() ?? [];
 
-        if ($webmountPageIds === []) {
+        if ($webmounts === []) {
             // A non-admin without webmounts can reach no page at all.
             return '1 = 0';
         }
 
-        return $queryBuilder->expr()->in(
-            $field,
-            $queryBuilder->createNamedParameter($webmountPageIds, ArrayParameterType::INTEGER),
-        );
+        $expr = $queryBuilder->expr();
+        $quote = $queryBuilder->quoteIdentifier(...);
+        $readable = $this->buildReadablePageCondition($queryBuilder, 'subpage');
+
+        // The root has no row of its own to start from, so a mount on it starts with the pages on it.
+        $start = $expr->in('subpage.uid', $webmounts);
+        if (in_array(0, $webmounts, true)) {
+            $start = sprintf('(%s OR (%s AND %s))', $start, $expr->eq('subpage.pid', 0), $readable);
+        }
+
+        // UNION rather than UNION ALL: it drops pages seen before, so a loop in the tree ends too.
+        return $expr->in($field, sprintf(
+            'WITH RECURSIVE %1$s (%2$s) AS ('
+                . 'SELECT %3$s FROM %4$s %5$s WHERE %6$s'
+                . ' UNION SELECT %3$s FROM %4$s %5$s INNER JOIN %1$s ON %7$s = %8$s WHERE %9$s'
+                . ') SELECT %2$s FROM %1$s',
+            $quote('mounted'),
+            $quote('uid'),
+            $quote('subpage.uid'),
+            $quote('pages'),
+            $quote('subpage'),
+            $start,
+            $quote('subpage.pid'),
+            $quote('mounted.uid'),
+            $readable,
+        ));
+    }
+
+    /**
+     * The pages the user may show, as SQL for use in a subquery. Parameters bound to one query builder
+     * do not reach the query its SQL is put into, so this must stay free of them. It does by design:
+     * a restriction is only handed the ExpressionBuilder, which cannot bind any (TMS-40).
+     */
+    private function buildReadablePageCondition(QueryBuilder $queryBuilder, string $alias): string
+    {
+        // The container of a real query on the table: removeAll() keeps the restrictions a site enforces
+        // through `additionalQueryRestrictions`.
+        $restrictions = $this->connectionPool->getQueryBuilderForTable('pages')->getRestrictions();
+        $restrictions->removeAll();
+        $restrictions->add(GeneralUtility::makeInstance(DeletedRestriction::class));
+        $restrictions->add(GeneralUtility::makeInstance(
+            PagePermissionRestriction::class,
+            $this->permissionService->getUserAspect(),
+            Permission::PAGE_SHOW,
+        ));
+
+        return '(' . $restrictions->buildExpression([$alias => 'pages'], $queryBuilder->expr()) . ')';
     }
 
     /** @param array{operator: string, value: string} $condition */
