@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MarekSkopal\MsMcpServer\OAuth;
 
+use Doctrine\DBAL\ParameterType;
 use TYPO3\CMS\Core\Configuration\ExtensionConfiguration;
 use TYPO3\CMS\Core\Database\ConnectionPool;
 
@@ -130,9 +131,19 @@ readonly class AuthorizationService
             throw new \RuntimeException('PKCE verification failed', 1712100015);
         }
 
-        // Atomically consume the code *before* issuing tokens. The conditional `revoked = 0`
-        // guard means only one of two concurrent exchanges can flip the row, so a replay or a
-        // race yields zero affected rows and no second token pair is minted (TOCTOU-safe).
+        // Start a new token family for this authorization; rotated refresh tokens inherit it and
+        // its absolute expiry, so the grant cannot be kept alive indefinitely by rotation.
+        $tokenFamily = bin2hex(random_bytes(16));
+        $tokenPair = $this->issueTokenPair(
+            $clientId,
+            (int) $row['be_user'],
+            $tokenFamily,
+            time() + $this->refreshTokenMaxLifetime,
+        );
+
+        // Atomically consume the code. The conditional `revoked = 0` guard means only one of two
+        // concurrent exchanges can flip the row; the loser withdraws its pair and never returns it.
+        // The pair is stored first for the same reason as in refreshToken().
         $connection = $this->connectionPool->getConnectionForTable(self::TABLE);
         $affected = (int) $connection->update(self::TABLE, [
             'authorization_code_hash' => '',
@@ -140,17 +151,12 @@ readonly class AuthorizationService
         ], ['uid' => (int) $row['uid'], 'revoked' => 0]);
 
         if ($affected === 0) {
+            $this->revokeFamily($tokenFamily);
+
             throw new \RuntimeException('Authorization code has already been used', 1712100016);
         }
 
-        // Start a new token family for this authorization; rotated refresh tokens inherit it and
-        // its absolute expiry, so the grant cannot be kept alive indefinitely by rotation.
-        return $this->issueTokenPair(
-            $clientId,
-            (int) $row['be_user'],
-            bin2hex(random_bytes(16)),
-            time() + $this->refreshTokenMaxLifetime,
-        );
+        return $tokenPair;
     }
 
     public function refreshToken(string $refreshToken, string $clientId): OAuthTokenPair
@@ -219,6 +225,16 @@ readonly class AuthorizationService
             throw new \RuntimeException('Refresh grant has reached its maximum lifetime', 1712100025);
         }
 
+        if ($familyExpires === 0) {
+            $familyExpires = $this->startFamilyLifetime($row['token_family']);
+        }
+
+        // Store the new pair before retiring the old one, so the grant has an active row at every
+        // moment. A revocation running in parallel (password change, disconnect, client deletion)
+        // then either reaches the new row, or it was earlier and has revoked the old one, which the
+        // UPDATE below notices. The other way round it could fall in between and miss the new pair.
+        $tokenPair = $this->issueTokenPair($clientId, (int) $row['be_user'], $row['token_family'], $familyExpires);
+
         // Atomically rotate: flip the presented token to revoked only if it is still active.
         // The conditional `revoked = 0` guard closes the TOCTOU window between the SELECT above
         // and this UPDATE — two concurrent refreshes with the same token cannot both succeed.
@@ -228,18 +244,18 @@ readonly class AuthorizationService
         ], ['uid' => (int) $row['uid'], 'revoked' => 0]);
 
         if ($affected === 0) {
-            // Lost the race: another request already rotated this exact token. Per OAuth 2.1 §6.1
-            // treat concurrent reuse the same as replay of a rotated token and revoke the family.
+            // Lost the race: another request already rotated or revoked this exact token. Per
+            // OAuth 2.1 §6.1 treat concurrent reuse the same as replay of a rotated token and revoke
+            // the family. The new pair is revoked by its hash, as a legacy row has no family.
+            $connection->update(self::TABLE, [
+                'revoked' => 1,
+            ], ['refresh_token_hash' => hash('sha256', $tokenPair->refreshToken)]);
             $this->revokeFamily($row['token_family']);
 
             throw new \RuntimeException('Refresh token has been revoked', 1712100021);
         }
 
-        if ($familyExpires === 0) {
-            $familyExpires = $this->startFamilyLifetime($row['token_family']);
-        }
-
-        return $this->issueTokenPair($clientId, (int) $row['be_user'], $row['token_family'], $familyExpires);
+        return $tokenPair;
     }
 
     /** Revoke every authorization belonging to a backend user (e.g. after a password change). */
@@ -308,6 +324,10 @@ readonly class AuthorizationService
         return (int) $row['be_user'];
     }
 
+    /**
+     * Ends the grant a token belongs to. Revoking just its row is not enough: a token that was rotated
+     * in the meantime is revoked already, while its successor would stay active.
+     */
     public function revokeToken(string $token): void
     {
         $tokenHash = hash('sha256', $token);
@@ -315,9 +335,9 @@ readonly class AuthorizationService
         $queryBuilder = $this->connectionPool->getQueryBuilderForTable(self::TABLE);
         $queryBuilder->getRestrictions()->removeAll();
 
-        /** @var array{uid: int|string}|false $row */
+        /** @var array{uid: int|string, token_family: string}|false $row */
         $row = $queryBuilder
-            ->select('uid')
+            ->select('uid', 'token_family')
             ->from(self::TABLE)
             ->where(
                 $queryBuilder->expr()->or(
@@ -334,14 +354,41 @@ readonly class AuthorizationService
             ->executeQuery()
             ->fetchAssociative();
 
-        if ($row === false) {
+        if ($row !== false) {
+            $this->revokeGrant((int) $row['uid'], $row['token_family']);
+        }
+    }
+
+    /** Same as revokeToken(), for an authorization row picked in the backend module. */
+    public function revokeByUid(int $uid): void
+    {
+        $queryBuilder = $this->connectionPool->getQueryBuilderForTable(self::TABLE);
+        $queryBuilder->getRestrictions()->removeAll();
+
+        /** @var array{token_family: string}|false $row */
+        $row = $queryBuilder
+            ->select('token_family')
+            ->from(self::TABLE)
+            ->where($queryBuilder->expr()->eq('uid', $queryBuilder->createNamedParameter($uid, ParameterType::INTEGER)))
+            ->executeQuery()
+            ->fetchAssociative();
+
+        if ($row !== false) {
+            $this->revokeGrant($uid, $row['token_family']);
+        }
+    }
+
+    /** Revokes the whole family of a row, or only the row itself when it is a legacy one without a family. */
+    private function revokeGrant(int $uid, string $tokenFamily): void
+    {
+        if ($tokenFamily !== '') {
+            $this->revokeFamily($tokenFamily);
+
             return;
         }
 
         $connection = $this->connectionPool->getConnectionForTable(self::TABLE);
-        $connection->update(self::TABLE, [
-            'revoked' => 1,
-        ], ['uid' => (int) $row['uid']]);
+        $connection->update(self::TABLE, ['revoked' => 1], ['uid' => $uid]);
     }
 
     private function issueTokenPair(string $clientId, int $beUserUid, string $tokenFamily, int $familyExpires): OAuthTokenPair

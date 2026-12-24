@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MarekSkopal\MsMcpServer\Controller;
 
 use Doctrine\DBAL\ParameterType;
+use MarekSkopal\MsMcpServer\OAuth\AuthorizationService;
 use MarekSkopal\MsMcpServer\OAuth\ClientRepository;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
@@ -29,6 +30,7 @@ readonly class OAuthClientController
         private ModuleTemplateFactory $moduleTemplateFactory,
         private ConnectionPool $connectionPool,
         private ClientRepository $clientRepository,
+        private AuthorizationService $authorizationService,
         private FlashMessageService $flashMessageService,
         private UriBuilder $uriBuilder,
         private ResponseFactoryInterface $responseFactory,
@@ -293,8 +295,8 @@ readonly class OAuthClientController
             return $this->redirect();
         }
 
-        $connection = $this->connectionPool->getConnectionForTable(self::AUTHORIZATION_TABLE);
-        $connection->update(self::AUTHORIZATION_TABLE, ['revoked' => 1], ['uid' => $uid]);
+        // The token may have been rotated since the page was loaded, so this ends its whole grant.
+        $this->authorizationService->revokeByUid($uid);
 
         $this->addFlashMessage('Token revoked.', ContextualFeedbackSeverity::OK);
 

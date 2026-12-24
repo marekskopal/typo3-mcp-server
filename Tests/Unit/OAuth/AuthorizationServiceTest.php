@@ -9,6 +9,7 @@ use MarekSkopal\MsMcpServer\OAuth\AuthorizationService;
 use MarekSkopal\MsMcpServer\OAuth\ClientRepository;
 use MarekSkopal\MsMcpServer\OAuth\PkceVerifier;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use TYPO3\CMS\Core\Configuration\ExtensionConfiguration;
 use TYPO3\CMS\Core\Database\Connection;
@@ -307,50 +308,33 @@ final class AuthorizationServiceTest extends TestCase
         self::assertSame(['family_expires' => $inserted['family_expires']], $familyUpdate);
     }
 
-    public function testRefreshTokenConcurrentRotationRevokesFamily(): void
+    /** The new pair is stored first, so a revocation in between cannot miss it; the loser withdraws it. */
+    #[TestWith(['fam-1'])]
+    #[TestWith([''])]
+    public function testRefreshTokenWithdrawsNewPairWhenTokenWasRevokedMeanwhile(string $family): void
     {
-        // Token passes every validation (still active), yet the conditional UPDATE affects zero
-        // rows because a concurrent request already flipped `revoked` — the TOCTOU race. That must
-        // be treated as reuse: revoke the family and reject, rather than mint a second token pair.
-        $row = [
+        $calls = [];
+        $service = $this->createServiceRecordingWrites([
             'uid' => 1,
             'client_id' => 'client-123',
             'be_user' => 42,
-            'token_family' => 'fam-1',
+            'token_family' => $family,
             'refresh_token_expires' => time() + 3600,
-            'family_expires' => 0,
+            'family_expires' => time() + 86400,
             'revoked' => 0,
-        ];
+        ], $calls);
 
-        $connection = $this->createMock(Connection::class);
-        $connection->expects(self::exactly(2))
-            ->method('update')
-            ->willReturnCallback(function (string $table, array $data, array $criteria): int {
-                if (array_key_exists('token_family', $criteria)) {
-                    self::assertSame(['token_family' => 'fam-1'], $criteria);
+        try {
+            $service->refreshToken('some-refresh-token', 'client-123');
+            self::fail('A token revoked in the meantime must not be rotated');
+        } catch (\RuntimeException $exception) {
+            self::assertSame(1712100021, $exception->getCode());
+        }
 
-                    return 1;
-                }
-
-                self::assertSame(['uid' => 1, 'revoked' => 0], $criteria);
-
-                // Lost the race.
-                return 0;
-            });
-
-        $connectionPool = $this->createConnectionPoolWithQueryAndConnection($row, $connection);
-
-        $service = new AuthorizationService(
-            $connectionPool,
-            new PkceVerifier(),
-            $this->clientRepositoryFindingClient(),
-            $this->createStub(ExtensionConfiguration::class),
-        );
-
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionCode(1712100021);
-
-        $service->refreshToken('some-refresh-token', 'client-123');
+        self::assertSame('insert', $calls[0][0] ?? null);
+        self::assertSame(['update', ['uid' => 1, 'revoked' => 0]], $calls[1] ?? null);
+        self::assertSame(['update', ['refresh_token_hash' => $calls[0][1]['refresh_token_hash'] ?? null]], $calls[2] ?? null);
+        self::assertSame($family === '' ? null : ['update', ['token_family' => $family]], $calls[3] ?? null);
     }
 
     public function testRefreshTokenRevokesFamilyWhenClientNoLongerExists(): void
@@ -465,66 +449,46 @@ final class AuthorizationServiceTest extends TestCase
         self::assertNotSame('', $pair->refreshToken);
     }
 
-    public function testExchangeCodeThrowsWhenAlreadyConsumed(): void
+    /** Consumed by a parallel exchange, or revoked with the user's other authorizations. */
+    public function testExchangeCodeWithdrawsNewPairWhenCodeIsGone(): void
     {
-        // Valid code that passes PKCE, but the atomic consume UPDATE affects zero rows because a
-        // concurrent exchange (or replay) already consumed it. No token pair may be issued.
         $verifier = str_repeat('a', 64);
-        $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
-
-        $row = [
+        $calls = [];
+        $service = $this->createServiceRecordingWrites([
             'uid' => 7,
             'client_id' => 'client-123',
             'be_user' => 42,
-            'code_challenge' => $challenge,
+            'code_challenge' => rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '='),
             'code_challenge_method' => 'S256',
             'redirect_uri' => 'https://app/cb',
             'code_expires' => time() + 60,
             'revoked' => 0,
-        ];
+        ], $calls);
 
-        $connection = $this->createMock(Connection::class);
-        // Lost the race / replay: the atomic consume affects zero rows.
-        $connection->expects(self::once())
-            ->method('update')
-            ->willReturn(0);
+        try {
+            $service->exchangeCode('some-code', $verifier, 'client-123', 'https://app/cb');
+            self::fail('A code that is gone must not be exchanged');
+        } catch (\RuntimeException $exception) {
+            self::assertSame(1712100016, $exception->getCode());
+        }
 
-        $connectionPool = $this->createConnectionPoolWithQueryAndConnection($row, $connection);
-
-        $service = new AuthorizationService(
-            $connectionPool,
-            new PkceVerifier(),
-            $this->clientRepositoryFindingClient(),
-            $this->createStub(ExtensionConfiguration::class),
-        );
-
-        $this->expectException(\RuntimeException::class);
-        $this->expectExceptionCode(1712100016);
-
-        $service->exchangeCode('some-code', $verifier, 'client-123', 'https://app/cb');
+        self::assertSame('insert', $calls[0][0] ?? null);
+        self::assertSame(['update', ['uid' => 7, 'revoked' => 0]], $calls[1] ?? null);
+        self::assertSame(['update', ['token_family' => $calls[0][1]['token_family'] ?? null]], $calls[2] ?? null);
     }
 
-    public function testRevokeTokenRevokesExistingToken(): void
+    /** @param array<string, int|string> $criteria */
+    #[TestWith(['fam-1', ['token_family' => 'fam-1']])]
+    #[TestWith(['', ['uid' => 5]])]
+    public function testRevokingEndsTheWholeGrant(string $family, array $criteria): void
     {
-        $row = ['uid' => 5];
-
-        $connection = $this->createMock(Connection::class);
-        $connection->expects(self::once())->method('update')->with(
-            'tx_msmcpserver_oauth_authorization',
-            ['revoked' => 1],
-            ['uid' => 5],
-        );
-
-        $connectionPool = $this->createConnectionPoolWithQueryAndConnection($row, $connection);
-
-        $service = new AuthorizationService(
-            $connectionPool,
-            new PkceVerifier(),
-            new ClientRepository($this->createStub(ConnectionPool::class)),
-            $this->createStub(ExtensionConfiguration::class),
-        );
+        $calls = [];
+        $service = $this->createServiceRecordingWrites(['uid' => 5, 'token_family' => $family], $calls);
 
         $service->revokeToken('some-token');
+        $service->revokeByUid(5);
+
+        self::assertSame([['update', $criteria], ['update', $criteria]], $calls);
     }
 
     public function testRevokeTokenDoesNothingForUnknownToken(): void
@@ -548,6 +512,39 @@ final class AuthorizationServiceTest extends TestCase
      * A client stub with the real `restrictsToAnotherUser()` semantics, so the tests exercise the
      * service's decision rather than a canned boolean.
      */
+    /**
+     * A service whose conditional `revoked = 0` update always finds the row revoked already.
+     *
+     * @param array<string, int|string> $row
+     * @param list<array{string, array<string, mixed>}> $calls the inserted row or the update criteria, in order
+     */
+    private function createServiceRecordingWrites(array $row, array &$calls): AuthorizationService
+    {
+        $connection = $this->createStub(Connection::class);
+        $connection->method('insert')->willReturnCallback(static function (string $table, array $data) use (&$calls): int {
+            /** @var array<string, mixed> $data */
+            $calls[] = ['insert', $data];
+
+            return 1;
+        });
+        $connection->method('update')->willReturnCallback(
+            static function (string $table, array $data, array $criteria) use (&$calls): int {
+                self::assertSame(1, $data['revoked'] ?? null);
+                /** @var array<string, mixed> $criteria */
+                $calls[] = ['update', $criteria];
+
+                return array_key_exists('revoked', $criteria) ? 0 : 1;
+            },
+        );
+
+        return new AuthorizationService(
+            $this->createConnectionPoolWithQueryAndConnection($row, $connection),
+            new PkceVerifier(),
+            $this->clientRepositoryFindingClient(),
+            $this->createStub(ExtensionConfiguration::class),
+        );
+    }
+
     private function clientRepositoryFindingClient(int $boundToBeUser = 42): ClientRepository
     {
         $clientRepository = $this->createStub(ClientRepository::class);

@@ -42,8 +42,8 @@ vendor/bin/typo3 mcp:server --user=admin
 **Key classes (all in `Classes/`):**
 - `Middleware/McpServerMiddleware` — PSR-15 middleware intercepting `/mcp` requests, handles auth and delegates to MCP SDK
 - `Middleware/OAuthMiddleware` — Handles OAuth 2.1 flows (authorize, token, register, revoke, metadata) with IP-based rate limiting
-- `OAuth/AuthorizationService` — Creates auth codes, exchanges codes for tokens, validates access tokens, refreshes tokens, revokes tokens. Token lifetimes are configurable via extension settings.
-- `OAuth/ClientRepository` — Manages OAuth clients (find, validate redirect URIs, register). `isUnambiguousRedirectUri()` refuses, at registration and at every authorization, a URI that `parse_url()` and a browser can read differently (backslash, userinfo, fragment, non-ASCII, encoded host)
+- `OAuth/AuthorizationService` — Creates auth codes, exchanges codes for tokens, validates access tokens, refreshes tokens, revokes tokens (always the whole `token_family`). A new pair is stored *before* the code or old refresh token is retired with a conditional `revoked = 0` update, and withdrawn if that update finds nothing, so a parallel revocation cannot miss it; keep that order. Token lifetimes are configurable via extension settings.
+- `OAuth/ClientRepository` — Manages OAuth clients (find, validate redirect URIs, register). `isUnambiguousRedirectUri()` refuses, at registration and at every authorization, a URI that `parse_url()` and a browser can read differently (backslash, userinfo, fragment, non-ASCII, encoded host, number as host)
 - `OAuth/RateLimitService` — IP-based rate limiting for OAuth endpoints with configurable per-endpoint limits and fixed-window counters
 - `OAuth/PkceVerifier` — S256 PKCE verification
 - `OAuth/OAuthTokenPair` — DTO for access/refresh token pairs
@@ -193,7 +193,7 @@ readonly class MyTool
 
 ## Testing
 
-1288 unit tests covering:
+1304 unit tests covering:
 - All static MCP tools + batch tools (Pages/Content/File/Schema/Search/Translation/Cache/Permission/BackendUser/BackendGroup/Log/Batch CRUD)
 - Dynamic tool registration and execution (DynamicToolRegistrar), including merged EXTCONF + discovered tables
 - OAuth classes (AuthorizationService incl. revocation, ClientRepository, PkceVerifier, OAuthTokenPair, RateLimitService)

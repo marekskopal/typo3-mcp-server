@@ -223,6 +223,12 @@ final class ClientRepositoryTest extends TestCase
         yield 'percent-encoded host' => ['http://local%68ost/cb'];
         yield 'empty port' => ['http://localhost:/cb'];
         yield 'one slash' => ['http:/localhost/cb'];
+        yield 'decimal IPv4' => ['http://3221226219/cb'];
+        yield 'hexadecimal IPv4' => ['http://0xC00002EB/cb'];
+        yield 'octal IPv4' => ['http://0300.0.2.235/cb'];
+        yield 'short IPv4' => ['http://127.1/cb'];
+        yield 'numeric last label' => ['http://localhost.0x1/cb'];
+        yield 'IPv4 with a trailing dot' => ['http://127.0.0.1./cb'];
         yield 'three slashes' => ['http:///localhost/cb'];
     }
 
@@ -260,6 +266,8 @@ final class ClientRepositoryTest extends TestCase
         yield 'percent-encoded path' => ['https://client.example/a%20b'];
         yield 'upper case' => ['HTTPS://Client.Example/cb'];
         yield 'punycode' => ['https://xn--bcher-kva.example/cb'];
+        yield 'IPv4' => ['https://192.0.2.235/cb'];
+        yield 'digits in the name' => ['https://123.example/cb'];
         yield 'IPv6 loopback' => ['http://[::1]:3000/cb'];
         yield 'private-use scheme' => ['com.example.app:/oauth'];
         yield 'private-use scheme with authority' => ['com.example.app://oauth/cb'];
