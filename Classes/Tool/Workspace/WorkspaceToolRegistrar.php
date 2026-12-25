@@ -517,8 +517,20 @@ readonly class WorkspaceToolRegistrar
                         throw self::versionNotFound($table, $workspaceVersionUid, $workspaceId);
                     }
 
+                    $stages = self::findStages($connectionPool, $workspaceId);
+                    $stageList = ' Stages of this workspace in order: ' . implode(', ', array_map(
+                        static fn (int $uid, string $title): string => $uid . ' (' . $title . ')',
+                        array_keys($stages),
+                        $stages,
+                    )) . '.';
+                    $currentStage = self::stageOf($row);
+                    if (!self::maySendTo($stage, $currentStage, array_keys($stages), $workspaceId)) {
+                        throw new ToolCallException(
+                            'You cannot send this version from stage ' . $currentStage . ' to stage ' . $stage . '.' . $stageList,
+                        );
+                    }
+
                     // Not a field update: DataHandler ignores t3ver_stage in a datamap and resets the stage to 0.
-                    // Who may send a version where is core's decision: it checks the current and the target stage.
                     try {
                         $dataHandlerService->processCommand([
                             $table => [
@@ -532,9 +544,22 @@ readonly class WorkspaceToolRegistrar
                             ],
                         ]);
                     } catch (ToolCallException $e) {
+                        // Core moves the inline and file children too, each checked on its own.
+                        $row = self::loadVersionRow(
+                            $recordService,
+                            $connectionPool,
+                            $permissionService,
+                            $table,
+                            $workspaceVersionUid,
+                            $workspaceId,
+                        );
+                        $moved = $row !== null && $stage !== $currentStage && self::stageOf($row) === $stage;
+
                         throw new ToolCallException(
-                            $e->getMessage() . ' Stages of this workspace in order: '
-                                . self::describeStages($connectionPool, $workspaceId) . '.',
+                            $moved
+                                ? 'The version is now in stage ' . $stage . ', but TYPO3 refused to move some of its dependent records,'
+                                    . ' which may already be there. ' . $e->getMessage()
+                                : $e->getMessage() . $stageList,
                             $e->getCode(),
                             $e,
                         );
@@ -641,8 +666,40 @@ readonly class WorkspaceToolRegistrar
         );
     }
 
-    /** Members cannot read sys_workspace_stage, so this is the only place that tells them the uid of a custom stage. */
-    private static function describeStages(ConnectionPool $connectionPool, int $workspaceId): string
+    /**
+     * Core's rule for a member: back, or to the next stage. Core applies it only since 13.4.42 / 14.3.14, and
+     * the version range of ext_emconf.php lets an older v14 in. Whether the member may take the version out of
+     * its current stage is checked by every core version.
+     *
+     * @param list<int> $stages
+     */
+    private static function maySendTo(int $stage, int $currentStage, array $stages, int $workspaceId): bool
+    {
+        // @phpstan-ignore method.internal
+        $access = self::requireBackendUser()->checkWorkspace($workspaceId);
+        if (is_array($access) && in_array($access['_ACCESS'] ?? null, ['admin', 'owner'], true)) {
+            return true;
+        }
+
+        $position = array_search($currentStage, $stages, true);
+
+        return $position !== false && in_array($stage, array_slice($stages, 0, $position + 2), true);
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function stageOf(array $row): int
+    {
+        $stage = $row['t3ver_stage'] ?? 0;
+
+        return is_numeric($stage) ? (int) $stage : 0;
+    }
+
+    /**
+     * Members cannot read sys_workspace_stage, so a refusal is the only thing that tells them the uid of a custom stage.
+     *
+     * @return array<int, string> title by uid, in the order of the workflow
+     */
+    private static function findStages(ConnectionPool $connectionPool, int $workspaceId): array
     {
         $queryBuilder = $connectionPool->getQueryBuilderForTable('sys_workspace_stage');
         $rows = $queryBuilder
@@ -654,14 +711,14 @@ readonly class WorkspaceToolRegistrar
             ->executeQuery()
             ->fetchAllAssociative();
 
-        $stages = ['0 (editing)'];
+        $stages = [0 => 'editing'];
         foreach ($rows as $row) {
             /** @var array{uid: int|string, title: string|null} $row */
-            $stages[] = $row['uid'] . ' (' . ($row['title'] ?? '') . ')';
+            $stages[(int) $row['uid']] = $row['title'] ?? '';
         }
-        $stages[] = self::STAGE_READY_TO_PUBLISH . ' (ready to publish)';
+        $stages[self::STAGE_READY_TO_PUBLISH] = 'ready to publish';
 
-        return implode(', ', $stages);
+        return $stages;
     }
 
     private static function stateLabel(int $state): string

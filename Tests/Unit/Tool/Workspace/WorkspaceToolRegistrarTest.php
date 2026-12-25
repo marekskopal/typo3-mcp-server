@@ -617,34 +617,80 @@ final class WorkspaceToolRegistrarTest extends TestCase
         $closure('pages', 100, -20);
     }
 
-    /** Core decides who may set which stage; the refusal tells a member the uids they cannot look up. */
-    public function testStageSetToolRelaysTheRefusalWithTheStagesOfTheWorkspace(): void
+    /** The refusal tells a member the uids of the stages, which they cannot look up. */
+    public function testStageSetToolLetsAMemberSendAVersionBackOrToTheNextStageOnly(): void
     {
-        $this->givenWorkspaceUser();
+        $targets = [];
+        foreach ([0, 3, 4, -10] as $target) {
+            $dataHandlerService = $this->createStub(DataHandlerService::class);
+            $closure = $this->stageSetClosure('member', [3], $dataHandlerService);
+            try {
+                $closure('pages', 100, $target);
+                $targets[$target] = 'sent';
+            } catch (ToolCallException $e) {
+                $targets[$target] = $e->getMessage();
+            }
+        }
 
-        $result = $this->createStub(Result::class);
-        $result->method('fetchAssociative')
-            ->willReturn(['uid' => 100, 'pid' => 1, 't3ver_oid' => 42, 't3ver_state' => 0, 't3ver_stage' => 0, 't3ver_wsid' => 5]);
-        $result->method('fetchAllAssociative')->willReturn([['uid' => 3, 'title' => 'Review']]);
-        $connectionPool = $this->createStub(ConnectionPool::class);
-        $connectionPool->method('getQueryBuilderForTable')->willReturn($this->createWorkspaceQueryBuilder($result));
+        $stages = ' Stages of this workspace in order: 0 (editing), 3 (Review), 4 (Legal), -10 (ready to publish).';
+        self::assertSame([
+            0 => 'sent',
+            3 => 'sent',
+            4 => 'sent',
+            -10 => 'You cannot send this version from stage 3 to stage -10.' . $stages,
+        ], $targets);
+    }
+
+    public function testStageSetToolLetsAnOwnerSkipAStage(): void
+    {
+        $dataHandlerService = $this->createMock(DataHandlerService::class);
+        $dataHandlerService->expects(self::once())->method('processCommand');
+
+        ($this->stageSetClosure('owner', [0], $dataHandlerService))('pages', 100, -10);
+    }
+
+    public function testStageSetToolRelaysCoresRefusal(): void
+    {
         $dataHandlerService = $this->createStub(DataHandlerService::class);
         $dataHandlerService->method('processCommand')->willThrowException(new ToolCallException('Not allowed.', 1712000021));
 
-        $closure = $this->getRegisteredClosure(
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionCode(1712000021);
+        $this->expectExceptionMessage('Not allowed. Stages of this workspace in order: 0 (editing), 3 (Review)');
+
+        ($this->stageSetClosure('member', [3, 3], $dataHandlerService))('pages', 100, 0);
+    }
+
+    public function testStageSetToolSaysSoWhenOnlyDependentRecordsWereRefused(): void
+    {
+        $dataHandlerService = $this->createStub(DataHandlerService::class);
+        $dataHandlerService->method('processCommand')->willThrowException(new ToolCallException('Not allowed.', 1712000021));
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('The version is now in stage 3, but');
+
+        ($this->stageSetClosure('member', [0, 3], $dataHandlerService))('pages', 100, 3);
+    }
+
+    /** @param non-empty-list<int> $versionStages the stage of the version on each read */
+    private function stageSetClosure(string $access, array $versionStages, DataHandlerService $dataHandlerService): \Closure
+    {
+        $this->givenWorkspaceUser()->method('checkWorkspace')->willReturn(['uid' => 5, '_ACCESS' => $access]);
+        $row = ['uid' => 100, 'pid' => 1, 't3ver_oid' => 42, 't3ver_state' => 0, 't3ver_wsid' => 5];
+        $result = $this->createStub(Result::class);
+        $result->method('fetchAssociative')->willReturnOnConsecutiveCalls(
+            ...array_map(static fn (int $stage): array => [...$row, 't3ver_stage' => $stage], $versionStages),
+        );
+        $result->method('fetchAllAssociative')->willReturn([['uid' => 3, 'title' => 'Review'], ['uid' => 4, 'title' => 'Legal']]);
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($this->createWorkspaceQueryBuilder($result));
+
+        return $this->getRegisteredClosure(
             $this->createStub(RecordService::class),
             $dataHandlerService,
             $connectionPool,
             'workspace_stage_set',
         );
-
-        $this->expectException(ToolCallException::class);
-        $this->expectExceptionCode(1712000021);
-        $this->expectExceptionMessage(
-            'Not allowed. Stages of this workspace in order: 0 (editing), 3 (Review), -10 (ready to publish).',
-        );
-
-        $closure('pages', 100, -10);
     }
 
     private function createRegistrar(
