@@ -469,6 +469,10 @@ readonly class FileService
         // reads the table straight, so without this gate any user could enumerate file metadata of
         // any storage uid, including storages they have no access to.
         $storage = $this->getStorage($storageUid);
+        // Core lists no folder of such a storage either, not even for an admin.
+        if (!$storage->isBrowsable()) {
+            return ['files' => [], 'total' => 0];
+        }
 
         $limit = min(max($limit, 1), 500);
         $offset = max($offset, 0);
@@ -496,9 +500,14 @@ readonly class FileService
         // user to their filemount folders, so mirror that here. With permission evaluation on and
         // no filemounts, nothing in the storage is reachable — return empty rather than everything.
         if ($storage->getEvaluatePermissions()) {
-            $mountIdentifiers = array_map(strval(...), array_keys($storage->getFileMounts()));
-            // Reading folders is what core asks for in its own file list and search.
-            if ($mountIdentifiers === [] || !$storage->checkUserActionPermission('read', 'Folder')) {
+            $mountIdentifiers = [];
+            foreach ($this->getFileMounts($storage) as $mount) {
+                // The check core's own file list and search make.
+                if ($storage->checkFolderActionPermission('read', $mount['folder'])) {
+                    $mountIdentifiers[] = $mount['folder']->getIdentifier();
+                }
+            }
+            if ($mountIdentifiers === []) {
                 return ['files' => [], 'total' => 0];
             }
 

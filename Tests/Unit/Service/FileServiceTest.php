@@ -10,6 +10,7 @@ use MarekSkopal\MsMcpServer\Service\FileService;
 use MarekSkopal\MsMcpServer\Service\StoragePermissionService;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
 use TYPO3\CMS\Core\Database\Connection;
@@ -609,7 +610,7 @@ final class FileServiceTest extends TestCase
 
     public function testSearchFilesQueriesWhenStorageAccessible(): void
     {
-        $storage = $this->createStub(ResourceStorage::class);
+        $storage = $this->createBrowsableStorage();
         $backendUser = $this->createStub(BackendUserAuthentication::class);
         $backendUser->method('getFileStorages')->willReturn([7 => $storage]);
         $GLOBALS['BE_USER'] = $backendUser;
@@ -649,7 +650,7 @@ final class FileServiceTest extends TestCase
     public function testSearchFilesBreaksTiesByUid(): void
     {
         $backendUser = $this->createStub(BackendUserAuthentication::class);
-        $backendUser->method('getFileStorages')->willReturn([7 => $this->createStub(ResourceStorage::class)]);
+        $backendUser->method('getFileStorages')->willReturn([7 => $this->createBrowsableStorage()]);
         $GLOBALS['BE_USER'] = $backendUser;
 
         try {
@@ -682,7 +683,7 @@ final class FileServiceTest extends TestCase
      */
     public function testSearchFilesEscapesLikeWildcardsInNamePattern(): void
     {
-        $storage = $this->createStub(ResourceStorage::class);
+        $storage = $this->createBrowsableStorage();
         $backendUser = $this->createStub(BackendUserAuthentication::class);
         $backendUser->method('getFileStorages')->willReturn([7 => $storage]);
         $GLOBALS['BE_USER'] = $backendUser;
@@ -731,7 +732,7 @@ final class FileServiceTest extends TestCase
     public function testSearchFilesSkipsMissingFilesAndClampsTheOffset(): void
     {
         $backendUser = $this->createStub(BackendUserAuthentication::class);
-        $backendUser->method('getFileStorages')->willReturn([7 => $this->createStub(ResourceStorage::class)]);
+        $backendUser->method('getFileStorages')->willReturn([7 => $this->createBrowsableStorage()]);
         $GLOBALS['BE_USER'] = $backendUser;
 
         try {
@@ -785,7 +786,7 @@ final class FileServiceTest extends TestCase
     {
         // A non-admin user without any filemount in the storage may reach nothing in it,
         // so the search must return empty instead of enumerating the whole storage.
-        $storage = $this->createStub(ResourceStorage::class);
+        $storage = $this->createBrowsableStorage();
         $storage->method('getEvaluatePermissions')->willReturn(true);
         $storage->method('getFileMounts')->willReturn([]);
 
@@ -818,10 +819,10 @@ final class FileServiceTest extends TestCase
 
     public function testSearchFilesConstrainsResultsToFileMounts(): void
     {
-        $storage = $this->createStub(ResourceStorage::class);
+        $storage = $this->createBrowsableStorage();
         $storage->method('getEvaluatePermissions')->willReturn(true);
-        $storage->method('getFileMounts')->willReturn(['/user_upload/' => ['title' => 'User upload']]);
-        $storage->method('checkUserActionPermission')->willReturn(true);
+        $storage->method('getFileMounts')->willReturn(['/user_upload/' => ['title' => 'User upload', 'folder' => $this->createMountFolder('/user_upload/')]]);
+        $storage->method('checkFolderActionPermission')->willReturn(true);
 
         $backendUser = $this->createStub(BackendUserAuthentication::class);
         $backendUser->method('getFileStorages')->willReturn([7 => $storage]);
@@ -879,10 +880,10 @@ final class FileServiceTest extends TestCase
     #[DataProvider('mountConditionProvider')]
     public function testSearchFilesComparesTheMountByteByByte(bool $caseSensitive, string $condition): void
     {
-        $storage = $this->createStub(ResourceStorage::class);
+        $storage = $this->createBrowsableStorage();
         $storage->method('getEvaluatePermissions')->willReturn(true);
-        $storage->method('getFileMounts')->willReturn(['/User_upload/' => ['title' => 'User upload']]);
-        $storage->method('checkUserActionPermission')->willReturn(true);
+        $storage->method('getFileMounts')->willReturn(['/User_upload/' => ['title' => 'User upload', 'folder' => $this->createMountFolder('/User_upload/')]]);
+        $storage->method('checkFolderActionPermission')->willReturn(true);
         $storage->method('usesCaseSensitiveIdentifiers')->willReturn($caseSensitive);
 
         $backendUser = $this->createStub(BackendUserAuthentication::class);
@@ -955,10 +956,10 @@ final class FileServiceTest extends TestCase
 
     public function testSearchFilesReturnsEmptyWithoutPermissionToReadFolders(): void
     {
-        $storage = $this->createStub(ResourceStorage::class);
+        $storage = $this->createBrowsableStorage();
         $storage->method('getEvaluatePermissions')->willReturn(true);
-        $storage->method('getFileMounts')->willReturn(['/user_upload/' => ['title' => 'User upload']]);
-        $storage->method('checkUserActionPermission')->willReturn(false);
+        $storage->method('getFileMounts')->willReturn(['/user_upload/' => ['title' => 'User upload', 'folder' => $this->createMountFolder('/user_upload/')]]);
+        $storage->method('checkFolderActionPermission')->willReturn(false);
 
         $backendUser = $this->createStub(BackendUserAuthentication::class);
         $backendUser->method('getFileStorages')->willReturn([7 => $storage]);
@@ -982,6 +983,26 @@ final class FileServiceTest extends TestCase
 
             self::assertSame([], $result['files']);
             self::assertSame(0, $result['total']);
+        } finally {
+            unset($GLOBALS['BE_USER']);
+        }
+    }
+
+    public function testSearchFilesFindsNothingInAStorageThatIsNotBrowsable(): void
+    {
+        $storage = $this->createStub(ResourceStorage::class);
+        $storage->method('isBrowsable')->willReturn(false);
+        $backendUser = $this->createStub(BackendUserAuthentication::class);
+        $backendUser->method('getFileStorages')->willReturn([7 => $storage]);
+        $GLOBALS['BE_USER'] = $backendUser;
+        $connectionPool = $this->createMock(ConnectionPool::class);
+        $connectionPool->expects(self::never())->method('getQueryBuilderForTable');
+
+        try {
+            self::assertSame(
+                ['files' => [], 'total' => 0],
+                $this->createService(null, $connectionPool)->searchFiles(7, '', 'pdf', 20, 0),
+            );
         } finally {
             unset($GLOBALS['BE_USER']);
         }
@@ -1188,6 +1209,22 @@ final class FileServiceTest extends TestCase
         } finally {
             unset($GLOBALS['BE_USER']);
         }
+    }
+
+    private function createBrowsableStorage(): ResourceStorage&Stub
+    {
+        $storage = $this->createStub(ResourceStorage::class);
+        $storage->method('isBrowsable')->willReturn(true);
+
+        return $storage;
+    }
+
+    private function createMountFolder(string $identifier): Folder&Stub
+    {
+        $folder = $this->createStub(Folder::class);
+        $folder->method('getIdentifier')->willReturn($identifier);
+
+        return $folder;
     }
 
     private function createService(?StorageRepository $storageRepository = null, ?ConnectionPool $connectionPool = null,): FileService
