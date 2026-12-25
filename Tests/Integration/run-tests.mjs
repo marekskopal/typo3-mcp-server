@@ -2248,6 +2248,7 @@ class IntegrationTestRunner {
                 && (await this.callTool('pages_get', { uid: 81 })).title === 'Edited after the move',
             `state ${(await change())?.state}, title ${(await this.callToolSafe('pages_get', { uid: 81 }))?.title}, error ${error}`);
 
+            await this.checkStagesOfAMember(await change());
             await this.checkChangesOutsideTheWebmount();
             await this.checkRecordMovedIntoTheWebmount();
 
@@ -2260,6 +2261,28 @@ class IntegrationTestRunner {
             }
             await this.callToolSafe('workspace_switch', { workspaceId: 0 });
         }
+    }
+
+    /** TMS-92: a member sends their version to the next stage, but neither skips one nor takes it out of a foreign stage. */
+    async checkStagesOfAMember(version) {
+        const stage = async () => (await this.callTool('workspace_changes_list', { table: 'pages' }))
+            .tables?.pages?.find(c => c.uid === version.uid)?.stage;
+        const send = async (to) => {
+            try {
+                await this.callTool('workspace_stage_set', { table: 'pages', workspaceVersionUid: version.uid, stage: to });
+                return null;
+            } catch (e) {
+                return e.message;
+            }
+        };
+
+        const skipped = await send(-10);
+        this.check('a member cannot skip a stage', skipped?.includes('0 (editing), 1 (Review), -10 (ready to publish)') && await stage() === 0,
+            `got ${skipped}, stage ${await stage()}`);
+        const next = await send(1);
+        this.check('a member sends a version to the next stage', next === null && await stage() === 1, `got ${next}, stage ${await stage()}`);
+        const back = await send(0);
+        this.check('a member cannot move a version out of a stage of others', back !== null && await stage() === 1, `got ${back}, stage ${await stage()}`);
     }
 
     /** An admin changes page 91, outside the editor's webmount, in the same workspace; the editor must not learn of it. */

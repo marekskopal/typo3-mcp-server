@@ -617,21 +617,32 @@ final class WorkspaceToolRegistrarTest extends TestCase
         $closure('pages', 100, -20);
     }
 
-    public function testStageSetToolReturnsErrorWhenStageNotAccessible(): void
+    /** Core decides who may set which stage; the refusal tells a member the uids they cannot look up. */
+    public function testStageSetToolRelaysTheRefusalWithTheStagesOfTheWorkspace(): void
     {
-        $beUser = $this->createStub(BackendUserAuthentication::class);
-        $beUser->method('workspaceCheckStageForCurrent')->willReturn(false);
-        $GLOBALS['BE_USER'] = $beUser;
+        $this->givenWorkspaceUser();
+
+        $result = $this->createStub(Result::class);
+        $result->method('fetchAssociative')
+            ->willReturn(['uid' => 100, 'pid' => 1, 't3ver_oid' => 42, 't3ver_state' => 0, 't3ver_stage' => 0, 't3ver_wsid' => 5]);
+        $result->method('fetchAllAssociative')->willReturn([['uid' => 3, 'title' => 'Review']]);
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($this->createWorkspaceQueryBuilder($result));
+        $dataHandlerService = $this->createStub(DataHandlerService::class);
+        $dataHandlerService->method('processCommand')->willThrowException(new ToolCallException('Not allowed.', 1712000021));
 
         $closure = $this->getRegisteredClosure(
             $this->createStub(RecordService::class),
-            $this->createStub(DataHandlerService::class),
-            $this->createStub(ConnectionPool::class),
+            $dataHandlerService,
+            $connectionPool,
             'workspace_stage_set',
         );
 
         $this->expectException(ToolCallException::class);
-        $this->expectExceptionMessage('Stage -10 is not accessible to the current user');
+        $this->expectExceptionCode(1712000021);
+        $this->expectExceptionMessage(
+            'Not allowed. Stages of this workspace in order: 0 (editing), 3 (Review), -10 (ready to publish).',
+        );
 
         $closure('pages', 100, -10);
     }
@@ -676,7 +687,6 @@ final class WorkspaceToolRegistrarTest extends TestCase
     {
         $beUser = $this->createStub(BackendUserAuthentication::class);
         $beUser->workspace = $workspace;
-        $beUser->method('workspaceCheckStageForCurrent')->willReturn(true);
         $GLOBALS['BE_USER'] = $beUser;
 
         $GLOBALS['TCA'] = [
@@ -754,6 +764,7 @@ final class WorkspaceToolRegistrarTest extends TestCase
             },
         );
         $queryBuilder->method('select')->willReturnSelf();
+        $queryBuilder->method('addOrderBy')->willReturnSelf();
         $queryBuilder->method('from')->willReturnSelf();
         $queryBuilder->method('andWhere')->willReturnSelf();
         $queryBuilder->method('setMaxResults')->willReturnSelf();

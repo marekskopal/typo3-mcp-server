@@ -504,12 +504,6 @@ readonly class WorkspaceToolRegistrar
                         );
                     }
 
-                    $beUser = self::requireBackendUser();
-                    // @phpstan-ignore method.internal
-                    if (!$beUser->workspaceCheckStageForCurrent($stage)) {
-                        throw new ToolCallException('Stage ' . $stage . ' is not accessible to the current user');
-                    }
-
                     $workspaceId = (int) self::requireBackendUser()->workspace;
                     $row = self::loadVersionRow(
                         $recordService,
@@ -524,17 +518,27 @@ readonly class WorkspaceToolRegistrar
                     }
 
                     // Not a field update: DataHandler ignores t3ver_stage in a datamap and resets the stage to 0.
-                    $dataHandlerService->processCommand([
-                        $table => [
-                            $workspaceVersionUid => [
-                                'version' => [
-                                    'action' => 'setStage',
-                                    'stageId' => $stage,
-                                    'comment' => '',
+                    // Who may send a version where is core's decision: it checks the current and the target stage.
+                    try {
+                        $dataHandlerService->processCommand([
+                            $table => [
+                                $workspaceVersionUid => [
+                                    'version' => [
+                                        'action' => 'setStage',
+                                        'stageId' => $stage,
+                                        'comment' => '',
+                                    ],
                                 ],
                             ],
-                        ],
-                    ]);
+                        ]);
+                    } catch (ToolCallException $e) {
+                        throw new ToolCallException(
+                            $e->getMessage() . ' Stages of this workspace in order: '
+                                . self::describeStages($connectionPool, $workspaceId) . '.',
+                            $e->getCode(),
+                            $e,
+                        );
+                    }
 
                     return new RecordUpdatedResult($workspaceVersionUid, ['t3ver_stage']);
                 }, arguments: [$table, $workspaceVersionUid, $stage], tableName: $table, recordUid: $workspaceVersionUid);
@@ -542,7 +546,9 @@ readonly class WorkspaceToolRegistrar
             name: 'workspace_stage_set',
             description: 'Move a workspace version to a different stage. Pass table, workspaceVersionUid, and stage.'
                 . ' Built-in stages: 0 = editing, -10 = ready to publish.'
-                . ' Custom stage uids (>0) reference sys_workspace_stage. Validates current user access via workspaceCheckStageForCurrent.',
+                . ' Custom stages between them are named by their sys_workspace_stage uid (>0).'
+                . ' A workspace member can send a version from a stage they are responsible for to the next one or back,'
+                . ' but not skip a stage; owners and admins can set any stage. A refusal lists the stages in order.',
             annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
         );
     }
@@ -633,6 +639,29 @@ readonly class WorkspaceToolRegistrar
                 . '. Check the uid against workspace_changes_list, and use workspace_switch if the version belongs'
                 . ' to another workspace.',
         );
+    }
+
+    /** Members cannot read sys_workspace_stage, so this is the only place that tells them the uid of a custom stage. */
+    private static function describeStages(ConnectionPool $connectionPool, int $workspaceId): string
+    {
+        $queryBuilder = $connectionPool->getQueryBuilderForTable('sys_workspace_stage');
+        $rows = $queryBuilder
+            ->select('uid', 'title')
+            ->from('sys_workspace_stage')
+            ->where($queryBuilder->expr()->eq('parentid', $queryBuilder->createNamedParameter($workspaceId, ParameterType::INTEGER)))
+            ->orderBy('sorting')
+            ->addOrderBy('uid')
+            ->executeQuery()
+            ->fetchAllAssociative();
+
+        $stages = ['0 (editing)'];
+        foreach ($rows as $row) {
+            /** @var array{uid: int|string, title: string|null} $row */
+            $stages[] = $row['uid'] . ' (' . ($row['title'] ?? '') . ')';
+        }
+        $stages[] = self::STAGE_READY_TO_PUBLISH . ' (ready to publish)';
+
+        return implode(', ', $stages);
     }
 
     private static function stateLabel(int $state): string
