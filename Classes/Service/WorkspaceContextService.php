@@ -6,6 +6,7 @@ namespace MarekSkopal\MsMcpServer\Service;
 
 use TYPO3\CMS\Backend\Utility\BackendUtility;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
+use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Database\Query\QueryBuilder;
 use TYPO3\CMS\Core\Database\Query\Restriction\DeletedRestriction;
 use TYPO3\CMS\Core\Database\Query\Restriction\WorkspaceRestriction;
@@ -14,6 +15,9 @@ use TYPO3\CMS\Core\Versioning\VersionState;
 
 readonly class WorkspaceContextService
 {
+    /** Uids per query: enough for a page of records, and below the limits on the length of a query. */
+    private const int UID_CHUNK = 1000;
+
     public function getCurrentWorkspaceId(): int
     {
         if (!isset($GLOBALS['BE_USER']) || !$GLOBALS['BE_USER'] instanceof BackendUserAuthentication) {
@@ -184,13 +188,16 @@ readonly class WorkspaceContextService
             return $rows;
         }
 
+        $changed = $this->findChangedUids($table, $rows);
         $overlaid = [];
         foreach ($rows as $key => $row) {
-            $liveUid = is_numeric($row['t3ver_oid'] ?? null) ? (int) $row['t3ver_oid'] : 0;
+            $liveUid = $this->uidOf($row, 't3ver_oid');
             // WorkspaceRestriction lets no other version through than a move pointer.
-            $result = $liveUid > 0
-                ? ['uid' => $liveUid, '_ORIG_uid' => $row['uid'] ?? null] + $row
-                : $this->overlayRow($table, $row, true);
+            $result = match (true) {
+                $liveUid > 0 => ['uid' => $liveUid, '_ORIG_uid' => $row['uid'] ?? null] + $row,
+                isset($changed[$this->uidOf($row)]) => $this->overlayRow($table, $row, true),
+                default => $row,
+            };
             if ($result === null) {
                 continue;
             }
@@ -200,6 +207,47 @@ readonly class WorkspaceContextService
         }
 
         return $overlaid;
+    }
+
+    /**
+     * The uids among $rows that the current workspace holds a version for, or that were created in it.
+     * workspaceOL() looks for the version with a query per row and leaves all other rows as they are.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return array<int, true>
+     */
+    private function findChangedUids(string $table, array $rows): array
+    {
+        // A move pointer is a version itself.
+        $records = array_filter($rows, fn (array $row): bool => $this->uidOf($row, 't3ver_oid') === 0);
+
+        $changed = [];
+        foreach (array_chunk(array_map($this->uidOf(...), $records), self::UID_CHUNK) as $uids) {
+            $queryBuilder = GeneralUtility::makeInstance(ConnectionPool::class)->getQueryBuilderForTable($table);
+            $queryBuilder->getRestrictions()->removeAll()->add(GeneralUtility::makeInstance(DeletedRestriction::class));
+            $expr = $queryBuilder->expr();
+            $versions = $queryBuilder
+                ->select('uid', 't3ver_oid')
+                ->from($table)
+                ->where(
+                    $expr->eq('t3ver_wsid', $this->getCurrentWorkspaceId()),
+                    $expr->or($expr->in('t3ver_oid', $uids), $expr->in('uid', $uids)),
+                )
+                ->executeQuery()
+                ->fetchAllAssociative();
+
+            foreach ($versions as $version) {
+                $changed[$this->uidOf($version, 't3ver_oid') ?: $this->uidOf($version)] = true;
+            }
+        }
+
+        return $changed;
+    }
+
+    /** @param array<string, mixed> $row */
+    private function uidOf(array $row, string $field = 'uid'): int
+    {
+        return is_numeric($row[$field] ?? null) ? (int) $row[$field] : 0;
     }
 
     /**
