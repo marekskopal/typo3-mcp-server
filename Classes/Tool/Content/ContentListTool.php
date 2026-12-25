@@ -20,6 +20,7 @@ readonly class ContentListTool
         name: 'content_list',
         description: 'List content elements by page ID with pagination. Use sysLanguageUid to filter by language (0 = default, -1 = all).'
             . ' Use selectFields (comma-separated) to choose which fields to return.'
+            . ' Pass includeTotal=false to get "hasMore" instead of "total", which is faster when many records match.'
             . ' In a non-live workspace, results are workspace-overlaid: the response carries "hasMore"'
             . ' instead of "total" (a SQL COUNT cannot be overlaid) — page with offset until hasMore is false.',
         annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
@@ -30,6 +31,7 @@ readonly class ContentListTool
         int $offset = 0,
         int $sysLanguageUid = -1,
         string $selectFields = '',
+        bool $includeTotal = true,
     ): RecordListResult
     {
         $translationConfig = $this->tcaSchemaService->getTranslationConfig('tt_content');
@@ -64,6 +66,7 @@ readonly class ContentListTool
             $fields,
             $sysLanguageUid >= 0 && $languageField !== null ? $sysLanguageUid : null,
             $sysLanguageUid >= 0 ? $languageField : null,
+            $includeTotal,
         );
 
         return RecordListResult::fromQuery($result);

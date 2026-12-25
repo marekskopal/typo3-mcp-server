@@ -379,6 +379,23 @@ class IntegrationTestRunner {
         }
 
         // Plain text searches the table's label field, as pages_search / content_search do.
+        // The total is optional, and skipping the count must not change which records come back.
+        for (const [tool, args] of [
+            ['pages_search', { search: '{"uid":{"gt":"0"}}' }],
+            ['record_search', { tableName: 'pages', search: '' }],
+            ['pages_list', { pid: 0 }],
+        ]) {
+            const all = await this.callToolSafe(tool, { ...args, limit: 500 });
+            const full = await this.callToolSafe(tool, { ...args, limit: 1 });
+            const untotalled = await this.callToolSafe(tool, { ...args, limit: 1, includeTotal: false });
+            this.check(`${tool}: total is the same whether counted or known from the page`,
+                all?.total === all?.records?.length && full?.total === all?.total, `got ${all?.total} and ${full?.total}`);
+            this.check(`${tool}: includeTotal=false returns hasMore instead of total`,
+                untotalled && !('total' in untotalled) && untotalled.hasMore === all?.total > 1
+                    && JSON.stringify(untotalled.records) === JSON.stringify(full?.records),
+                `got ${JSON.stringify(untotalled)}`);
+        }
+
         const plain = await this.testTool('record_search', { tableName: 'pages', search: 'Integration Test' });
         this.check('record_search: plain-text term matches the label field',
             (plain?.total ?? 0) >= 1 && plain.records.every(r => String(r.title).includes('Integration Test')),

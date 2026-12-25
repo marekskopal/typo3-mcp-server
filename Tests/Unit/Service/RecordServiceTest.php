@@ -201,10 +201,67 @@ final class RecordServiceTest extends TestCase
             });
 
         $service = new RecordService($connectionPool, new WorkspaceContextService(), $this->createAllowingPermissionService(), $this->createMmRelationResolver());
-        $result = $service->findByPid('pages', 0, 20, 0, ['uid', 'title']);
+        $result = $service->findByPid('pages', 0, 2, 0, ['uid', 'title']);
 
         self::assertSame($expectedRecords, $result['records']);
         self::assertSame(5, $result['total']);
+    }
+
+    /** A page shorter than its limit is the last one, so its size already tells the total. */
+    public function testCountsOnlyWhenThePageDoesNotTellTheTotal(): void
+    {
+        $rows = [['uid' => 1], ['uid' => 2]];
+
+        self::assertSame(['records' => $rows, 'total' => 2], $this->createPagingService($rows, 0)->findByPid('pages', 0, 3, 0, ['uid']));
+        self::assertSame(['records' => $rows, 'total' => 6], $this->createPagingService($rows, 0)->search('pages', [], 3, 4, ['uid']));
+        self::assertSame(['records' => [], 'total' => 0], $this->createPagingService([], 0)->findByPid('pages', 0, 3, 0, ['uid']));
+        // A full page may have successors, and an empty one past the start may be past the end.
+        self::assertSame(['records' => $rows, 'total' => 9], $this->createPagingService($rows, 1)->search('pages', [], 2, 0, ['uid']));
+        self::assertSame(['records' => [], 'total' => 9], $this->createPagingService([], 1)->findByPid('pages', 0, 3, 50, ['uid']));
+    }
+
+    public function testReportsHasMoreInsteadOfCountingWhenNoTotalIsWanted(): void
+    {
+        $rows = [['uid' => 1], ['uid' => 2], ['uid' => 3]];
+
+        self::assertSame(
+            ['records' => [['uid' => 1], ['uid' => 2]], 'hasMore' => true],
+            $this->createPagingService($rows, 0)->search('pages', [], 2, 0, ['uid'], includeTotal: false),
+        );
+        self::assertSame(
+            ['records' => $rows, 'hasMore' => false],
+            $this->createPagingService($rows, 0)->findByPid('pages', 0, 3, 0, ['uid'], includeTotal: false),
+        );
+    }
+
+    /** @param list<array<string, int>> $rows */
+    private function createPagingService(array $rows, int $expectedCounts): RecordService
+    {
+        $listResult = $this->createStub(Result::class);
+        $listResult->method('fetchAllAssociative')->willReturn($rows);
+        $listQueryBuilder = $this->createQueryBuilderStub();
+        $listQueryBuilder->method('executeQuery')->willReturn($listResult);
+
+        $countResult = $this->createStub(Result::class);
+        $countResult->method('fetchOne')->willReturn(9);
+        $countQueryBuilder = $this->createMock(QueryBuilder::class);
+        $countQueryBuilder->method('expr')->willReturn($this->createStub(ExpressionBuilder::class));
+        $countQueryBuilder->method('getRestrictions')->willReturn($this->createStub(QueryRestrictionContainerInterface::class));
+        $countQueryBuilder->expects(self::exactly($expectedCounts))->method('executeQuery')->willReturn($countResult);
+        foreach (['select', 'count', 'from', 'where', 'andWhere', 'setMaxResults', 'setFirstResult', 'orderBy', 'addOrderBy'] as $method) {
+            $listQueryBuilder->method($method)->willReturnSelf();
+            $countQueryBuilder->method($method)->willReturnSelf();
+        }
+
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getQueryBuilderForTable')->willReturn($listQueryBuilder, $countQueryBuilder);
+
+        return new RecordService(
+            $connectionPool,
+            new WorkspaceContextService(),
+            $this->createAllowingPermissionService(),
+            $this->createMmRelationResolver(),
+        );
     }
 
     public function testFindByPidAcceptsOptionalLanguageFilter(): void

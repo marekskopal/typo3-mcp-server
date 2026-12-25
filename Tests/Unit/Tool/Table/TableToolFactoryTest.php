@@ -128,11 +128,11 @@ final class TableToolFactoryTest extends TestCase
         // The variant exists because the signature *is* the tool's schema: only the translatable
         // one exposes sysLanguageUid.
         self::assertSame(
-            ['pid', 'limit', 'offset', 'selectFields'],
+            ['pid', 'limit', 'offset', 'selectFields', 'includeTotal'],
             $this->parameterNames($plain),
         );
         self::assertSame(
-            ['pid', 'limit', 'offset', 'sysLanguageUid', 'selectFields'],
+            ['pid', 'limit', 'offset', 'sysLanguageUid', 'selectFields', 'includeTotal'],
             $this->parameterNames($translatable),
         );
     }
