@@ -27,6 +27,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Lists and searches that select many-to-many fields read each field with one query for all records instead of one per record. A list of 500 records with two such fields went from about 300 ms to 25 ms.
 
 ### Fixed
+- `workspace_list` and `workspace_get` work for workspace members. They failed with an internal error for everyone but admins since 1.4.0. `workspace_get` also returns the stages in order, and gives the owners, members and mounts to admins only. `workspace_list` includes the live workspace only if the user may work in it.
 - Over stdio, a page created by a non-admin can be read right away. It stayed invisible to them until the server was restarted.
 - In a workspace, a moved record is listed once, at its new place and under its live UID. Lists, searches, counts, `pages_tree` and `file_reference_list` also returned it at its old place, and `pages_tree` showed a moved page without its subpages.
 - In a workspace, a record created at the bottom of a page stays on that page when the page's last record was moved away. It was created on the page that record had been moved to.
