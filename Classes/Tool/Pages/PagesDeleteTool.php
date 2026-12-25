@@ -27,7 +27,7 @@ readonly class PagesDeleteTool
     {
         // For the real call as well as the preview: findByUid() applies the read permissions and the
         // workspace, so a missing, a hidden and an already deleted record all get the same answer.
-        if ($this->recordService->findByUid('pages', $uid, ['uid']) === null) {
+        if ($this->recordService->findByUid('pages', $uid, ['uid', 'pid']) === null) {
             throw new ToolCallException('Page not found or not accessible: ' . $uid);
         }
 

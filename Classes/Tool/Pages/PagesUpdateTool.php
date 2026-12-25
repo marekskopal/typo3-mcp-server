@@ -6,6 +6,7 @@ namespace MarekSkopal\MsMcpServer\Tool\Pages;
 
 use MarekSkopal\MsMcpServer\Service\DataHandlerService;
 use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
+use MarekSkopal\MsMcpServer\Service\TextEditService;
 use MarekSkopal\MsMcpServer\Tool\Helper\FieldRejection;
 use MarekSkopal\MsMcpServer\Tool\Helper\JsonObjectParser;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordUpdatedResult;
@@ -20,8 +21,9 @@ readonly class PagesUpdateTool
 
     #[McpTool(
         name: 'pages_update',
-        description: 'Update an existing page. Pass fields as a JSON object string with field names and their new values.',
-        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false),
+        description: 'Update an existing page. Pass fields as a JSON object string with field names and their new values.'
+            . TextEditService::HINT,
+        annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false),
     )]
     public function execute(int $uid, string $fields): RecordUpdatedResult
     {
