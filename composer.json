@@ -59,7 +59,7 @@
     "extra": {
         "typo3/cms": {
             "extension-key": "ms_mcp_server",
-            "version": "1.7.2",
+            "version": "1.8.0",
             "Package": {
                 "providesPackages": {
                     "mcp/sdk": ""

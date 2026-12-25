@@ -27,7 +27,7 @@ use TYPO3\CMS\Core\Locking\LockFactory;
 
 readonly class McpServerFactory
 {
-    public const string VERSION = '1.7.2';
+    public const string VERSION = '1.8.0';
 
     private const int DEFAULT_SESSION_LIFETIME = 86400;
 
