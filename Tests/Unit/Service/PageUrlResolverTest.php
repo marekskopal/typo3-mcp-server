@@ -106,6 +106,30 @@ final class PageUrlResolverTest extends TestCase
         self::assertSame(['https://a.example/about', 'https://a.example/shop/about'], $asked);
     }
 
+    public function testDomainWithoutSchemeReachesASiteWithoutADomain(): void
+    {
+        $asked = [];
+        $resolver = $this->createResolver(['https://www.example.com' => $this->createSite('a', '/', 7)], [7], $asked);
+
+        self::assertCount(1, $resolver->resolve('www.example.com/about'));
+        self::assertSame(['https://localhost/www.example.com/about', 'https://www.example.com/about'], $asked);
+        self::assertSame([], $resolver->resolve('www.example.com'), 'could as well be a file name');
+    }
+
+    public function testPathStartingLikeADomainIsLookedUpAsAPathToo(): void
+    {
+        $router = $this->createStub(PageRouter::class);
+        $router->method('matchRequest')->willReturnCallback(
+            static fn (ServerRequestInterface $request): PageArguments => $request->getUri()->getPath() === '/intranet/news'
+                ? new PageArguments(7, '0', [])
+                : throw new RouteNotFoundException('No route'),
+        );
+        $asked = [];
+        $resolver = $this->createResolver(['https://intranet' => $this->createSite('a', 'https://intranet/', $router)], [7], $asked);
+
+        self::assertCount(1, $resolver->resolve('intranet/news'));
+    }
+
     public function testARoutingErrorOfOneSiteKeepsThePagesOfTheOthers(): void
     {
         $asked = [];

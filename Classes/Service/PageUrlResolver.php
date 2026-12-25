@@ -62,13 +62,21 @@ readonly class PageUrlResolver
             return $this->resolveAbsolute($this->parse('https:' . $url));
         }
 
-        // "example.com/about", as copied from an address bar that hides the scheme. Only a configured domain
-        // counts, because "about.html" looks the same and a site without a domain accepts any.
+        // "example.com/about", as copied from an address bar that hides the scheme. A configured domain goes
+        // first; "about.html" looks the same, and a site without a domain would take it for one.
         if (preg_match('~^([^/?#:]+)(?::\d+)?(?=[/?#]|$)~', $url, $parts) === 1 && $this->isSiteHost($parts[1])) {
-            return $this->resolveAbsolute($this->parse('https://' . $url));
+            $matches = $this->resolveAbsolute($this->parse('https://' . $url));
+            if ($matches !== []) {
+                return $matches;
+            }
         }
 
-        return $this->resolvePath('/' . ltrim($url, '/'));
+        $matches = $this->resolvePath('/' . ltrim($url, '/'));
+
+        // Any other domain can still belong to a site without one, but only if it is followed by a path.
+        return $matches === [] && preg_match('~^[a-z0-9.\-\x80-\xff]+\.[a-z0-9\-\x80-\xff]{2,}(?::\d+)?/~i', $url) === 1
+            ? $this->resolveAbsolute($this->parse('https://' . $url))
+            : $matches;
     }
 
     /** @return list<PageUrlMatchResult> */
