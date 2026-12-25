@@ -94,6 +94,11 @@ ON DUPLICATE KEY UPDATE usergroup = '10,11', admin = 0, deleted = 0, disable = 0
 
 UPDATE sys_workspace SET members = 'be_users_11', custom_stages = 1 WHERE uid = 1;
 
+-- A workspace the member does not belong to.
+INSERT INTO sys_workspace (uid, pid, title, deleted, tstamp)
+VALUES (2, 0, 'Foreign Workspace', 0, UNIX_TIMESTAMP())
+ON DUPLICATE KEY UPDATE members = '', adminusers = '', deleted = 0;
+
 -- A stage between "editing" and "ready to publish"; the member is not responsible for it.
 INSERT INTO sys_workspace_stage (uid, pid, title, parentid, sorting)
 VALUES (1, 0, 'Review', 1, 1)

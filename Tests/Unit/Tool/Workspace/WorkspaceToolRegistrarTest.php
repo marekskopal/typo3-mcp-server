@@ -96,7 +96,7 @@ final class WorkspaceToolRegistrarTest extends TestCase
     {
         $beUser = $this->createStub(BackendUserAuthentication::class);
         $beUser->method('checkWorkspace')
-            ->willReturnCallback(static fn(int $uid): array|false => match ($uid) {
+            ->willReturnCallback(static fn(array $workspace): array|false => match ($workspace['uid']) {
                 0 => ['uid' => 0, '_ACCESS' => 'online'],
                 1 => ['uid' => 1, '_ACCESS' => 'admin'],
                 2 => ['uid' => 2, '_ACCESS' => 'member'],
@@ -104,19 +104,11 @@ final class WorkspaceToolRegistrarTest extends TestCase
             });
         $GLOBALS['BE_USER'] = $beUser;
 
-        $recordService = $this->createMock(RecordService::class);
-        $recordService->expects(self::once())
-            ->method('search')
-            ->willReturn([
-                'records' => [
-                    ['uid' => 1, 'title' => 'Marketing'],
-                    ['uid' => 2, 'title' => 'Editorial'],
-                    ['uid' => 99, 'title' => 'No Access'],
-                ],
-                'total' => 3,
-            ]);
-
-        $closure = $this->getRegisteredClosure($recordService, $this->createStub(DataHandlerService::class), null, 'workspace_list');
+        $closure = $this->workspaceClosure('workspace_list', [
+            ['uid' => 1, 'title' => 'Marketing'],
+            ['uid' => 2, 'title' => 'Editorial'],
+            ['uid' => 99, 'title' => 'No Access'],
+        ]);
         /** @var list<array{uid: int, title: string, access: string}> $result */
         $result = JsonResult::of($closure());
 
@@ -127,6 +119,51 @@ final class WorkspaceToolRegistrarTest extends TestCase
         self::assertSame(2, $result[2]['uid']);
         self::assertSame('member', $result[2]['access']);
         self::assertCount(3, $result, 'Workspaces 99 should be filtered out as inaccessible');
+    }
+
+    public function testListToolLeavesOutALiveWorkspaceTheUserMayNotWorkIn(): void
+    {
+        $beUser = $this->createStub(BackendUserAuthentication::class);
+        $beUser->method('checkWorkspace')
+            ->willReturnCallback(static fn(array $workspace): array|false => $workspace['uid'] === 2 ? ['_ACCESS' => 'member'] : false);
+        $GLOBALS['BE_USER'] = $beUser;
+
+        self::assertSame(
+            [['uid' => 2, 'title' => 'Editorial', 'access' => 'member']],
+            JsonResult::of($this->workspaceClosure('workspace_list', [['uid' => 2, 'title' => 'Editorial']])()),
+        );
+    }
+
+    public function testGetToolReturnsTheStagesAndKeepsThePeopleToAdmins(): void
+    {
+        $row = ['uid' => 5, 'title' => 'Editorial', 'adminusers' => 'be_users_1', 'members' => 'be_users_2', 'db_mountpoints' => '7',
+            'file_mountpoints' => '', 'live_edit' => 0, 'custom_stages' => 0, 'publish_access' => 0];
+        $results = [];
+        foreach (['member', 'admin'] as $access) {
+            $beUser = $this->createStub(BackendUserAuthentication::class);
+            $beUser->method('isAdmin')->willReturn($access === 'admin');
+            $beUser->method('checkWorkspace')->willReturn(['_ACCESS' => $access]);
+            $GLOBALS['BE_USER'] = $beUser;
+            $results[$access] = JsonResult::of($this->workspaceClosure('workspace_get', [$row], [['uid' => 3, 'title' => 'Review']])(5));
+        }
+
+        $stages = [['uid' => 0, 'title' => 'editing'], ['uid' => 3, 'title' => 'Review'], ['uid' => -10, 'title' => 'ready to publish']];
+        self::assertSame([...$row, 'access' => 'admin', 'stages' => $stages], $results['admin']);
+        self::assertSame(
+            ['uid' => 5, 'title' => 'Editorial', 'live_edit' => 0, 'custom_stages' => 0, 'publish_access' => 0,
+                'access' => 'member', 'stages' => $stages],
+            $results['member'],
+        );
+    }
+
+    public function testGetToolAnswersANonAdminAlikeForAMissingWorkspace(): void
+    {
+        $GLOBALS['BE_USER'] = $this->createStub(BackendUserAuthentication::class);
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionMessage('Workspace not accessible to current user');
+
+        $this->workspaceClosure('workspace_get', [])(99);
     }
 
     public function testListToolThrowsWhenBackendUserMissing(): void
@@ -167,12 +204,7 @@ final class WorkspaceToolRegistrarTest extends TestCase
         $beUser->method('checkWorkspace')->willReturn(false);
         $GLOBALS['BE_USER'] = $beUser;
 
-        $closure = $this->getRegisteredClosure(
-            $this->createStub(RecordService::class),
-            $this->createStub(DataHandlerService::class),
-            null,
-            'workspace_get',
-        );
+        $closure = $this->workspaceClosure('workspace_get', [['uid' => 99, 'title' => 'No Access']]);
 
         $this->expectException(ToolCallException::class);
         $this->expectExceptionMessage('Workspace not accessible to current user');
@@ -183,14 +215,10 @@ final class WorkspaceToolRegistrarTest extends TestCase
     public function testGetToolReturnsErrorWhenWorkspaceNotFound(): void
     {
         $beUser = $this->createStub(BackendUserAuthentication::class);
-        $beUser->method('checkWorkspace')->willReturn(['uid' => 5, '_ACCESS' => 'admin']);
+        $beUser->method('isAdmin')->willReturn(true);
         $GLOBALS['BE_USER'] = $beUser;
 
-        $recordService = $this->createStub(RecordService::class);
-        $recordService->method('findByUid')->willReturn(null);
-
-        $closure = $this->getRegisteredClosure($recordService, $this->createStub(DataHandlerService::class), null, 'workspace_get');
-        $result = JsonResult::of($closure(5));
+        $result = JsonResult::of($this->workspaceClosure('workspace_get', [])(5));
 
         self::assertFalse($result['found']);
         self::assertSame('sys_workspace', $result['table']);
@@ -691,6 +719,28 @@ final class WorkspaceToolRegistrarTest extends TestCase
             $connectionPool,
             'workspace_stage_set',
         );
+    }
+
+    /**
+     * @param list<array<string, mixed>> $workspaces
+     * @param list<array<string, mixed>> $stages
+     */
+    private function workspaceClosure(string $tool, array $workspaces, array $stages = []): \Closure
+    {
+        $connectionPool = $this->createStub(ConnectionPool::class);
+        $connectionPool->method('getQueryBuilderForTable')->willReturnCallback(
+            function (string $table) use ($workspaces, $stages): QueryBuilder {
+                $result = $this->createStub(Result::class);
+                $result->method('fetchAllAssociative')->willReturn($table === 'sys_workspace' ? $workspaces : $stages);
+
+                return $this->createWorkspaceQueryBuilder($result);
+            },
+        );
+        // Refuses sys_workspace to a non-admin, so the tools must not go through it.
+        $recordService = $this->createMock(RecordService::class);
+        $recordService->expects(self::never())->method(self::logicalOr('search', 'findByUid'));
+
+        return $this->getRegisteredClosure($recordService, $this->createStub(DataHandlerService::class), $connectionPool, $tool);
     }
 
     private function createRegistrar(

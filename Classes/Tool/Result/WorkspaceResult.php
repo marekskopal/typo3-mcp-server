@@ -12,14 +12,22 @@ use JsonSerializable;
  */
 readonly class WorkspaceResult implements JsonSerializable
 {
-    /** @param array<string, mixed> $record */
-    public function __construct(public array $record, public string $access,)
+    /**
+     * @param array<string, mixed> $record
+     * @param list<array{uid: int, title: string}>|null $stages in the order of the workflow; null for the live workspace
+     */
+    public function __construct(public array $record, public string $access, public ?array $stages = null)
     {
     }
 
     /** @return array<string, mixed> */
     public function jsonSerialize(): array
     {
-        return [...$this->record, 'access' => $this->access];
+        $result = [...$this->record, 'access' => $this->access];
+        if ($this->stages !== null) {
+            $result['stages'] = $this->stages;
+        }
+
+        return $result;
     }
 }

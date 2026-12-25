@@ -2229,6 +2229,17 @@ class IntegrationTestRunner {
             `created ${JSON.stringify(created)}, got ${JSON.stringify(own)?.slice(0, 200)}`);
         await this.callToolSafe('pages_delete', { uid: created?.uid });
 
+        const mine = await this.callTool('workspace_list', {}).catch(e => e.message);
+        this.check('workspace_list shows a member only their own workspaces',
+            Array.isArray(mine) && mine.some(w => w.uid === 1 && w.access === 'member') && !mine.some(w => w.uid === 2), `got ${JSON.stringify(mine)}`);
+        const workspace = await this.callTool('workspace_get', { workspaceId: 1 }).catch(e => e.message);
+        this.check('workspace_get gives a member the stages, but not the people',
+            workspace?.stages?.map(s => s.uid).join(',') === '0,1,-10' && !('members' in workspace) && !('adminusers' in workspace),
+            `got ${JSON.stringify(workspace)}`);
+        const [foreign, none] = [2, 999999].map(id => this.callTool('workspace_get', { workspaceId: id }).then(r => JSON.stringify(r), e => e.message));
+        this.check('workspace_get answers alike for a foreign and a missing workspace',
+            await foreign === await none && (await foreign).includes('not accessible'), `foreign: ${await foreign} / missing: ${await none}`);
+
         await this.callTool('workspace_switch', { workspaceId: 1 });
         try {
             // Fills the per-process list of the editor's pages, which cannot know the version made by the move.
