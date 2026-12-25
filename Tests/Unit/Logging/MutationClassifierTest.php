@@ -17,7 +17,7 @@ final class MutationClassifierTest extends TestCase
     {
         // Attribute-discovered tools report a class short name.
         foreach ([
-            'PagesGetTool', 'PagesListTool', 'PagesSearchTool', 'PageTreeTool',
+            'PagesGetTool', 'PagesListTool', 'PagesSearchTool', 'PageTreeTool', 'PagesResolveUrlTool',
             'ContentGetTool', 'ContentListTool', 'ContentSearchTool',
             'BackendUserGetTool', 'BackendUserListTool', 'BackendGroupGetTool', 'BackendGroupListTool',
             'FileGetInfoTool', 'FileListTool', 'FileSearchTool', 'FileStorageListTool', 'FileReferenceListTool',

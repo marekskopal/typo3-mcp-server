@@ -677,6 +677,12 @@ class IntegrationTestRunner {
                 targetLanguageId: 1,
                 fields: JSON.stringify({ title: 'MCP Uebersetzte Seite', hidden: 0 }),
             });
+            if (translated?.uid) {
+                const { slug } = await this.callTool('pages_get', { uid: translated.uid });
+                const { pages } = await this.testTool('pages_resolve_url', { url: `http://localhost/de${slug}` });
+                this.check('pages_resolve_url: a translated URL gives the default-language page and the language',
+                    pages?.length === 1 && pages[0].uid === pageUid && pages[0].languageId === 1, `got ${JSON.stringify(pages)} for ${slug}`);
+            }
 
             const page = translated?.uid ? await this.callToolSafe('pages_get', { uid: translated.uid }) : null;
             const tool = 'record_translate (fields in the same run)';
@@ -1135,6 +1141,13 @@ class IntegrationTestRunner {
             pages.push(livePage);
             await this.testBatchMoveOrder('live record in workspace', livePage,
                 async () => await this.callTool('workspace_switch', { workspaceId: workspace.uid }));
+
+            await this.callTool('pages_update', { uid: livePage, fields: JSON.stringify({ slug: '/only-in-this-workspace' }) });
+            const draft = (await this.callTool('pages_resolve_url', { url: '/only-in-this-workspace' })).pages;
+            await this.callTool('workspace_switch', { workspaceId: 0 });
+            const live = (await this.callTool('pages_resolve_url', { url: '/only-in-this-workspace' })).pages;
+            this.check('pages_resolve_url: a slug changed in a workspace is found only there',
+                draft.length === 1 && draft[0].uid === livePage && live.length === 0, `got ${JSON.stringify(draft)} / ${JSON.stringify(live)}`);
 
             await this.callTool('workspace_switch', { workspaceId: 0 });
             const movedRoot = await createPage('WS Moved Records');
@@ -2028,6 +2041,30 @@ class IntegrationTestRunner {
         ]) {
             const [hidden, missing] = [await this.refusalOf(action(93), 93), await this.refusalOf(action(999999), 999999)];
             this.check(`${name} answers alike for a hidden and a missing page`, hidden !== null && hidden === missing, `hidden: ${hidden} / missing: ${missing}`);
+        }
+
+        section('Editor: page from a URL');
+        const resolve = async url => (await this.callTool('pages_resolve_url', { url })).pages;
+        const mounted = await resolve('http://localhost/editor-visible');
+        this.check('pages_resolve_url finds a mounted page', mounted.length === 1 && mounted[0].uid === 80 && mounted[0].languageId === 0,
+            `got ${JSON.stringify(mounted)}`);
+        for (const [name, url] of [
+            ['a path', '/editor-visible'], ['a trailing slash, query and fragment', 'http://localhost/editor-visible/?a=b#c5'],
+            ['https', 'https://localhost/editor-visible'], ['?id=', 'http://localhost/?id=80'], ['index.php?id=', 'http://localhost/index.php?id=80'],
+        ]) {
+            const pages = await resolve(url);
+            this.check(`pages_resolve_url with ${name}`, pages.length === 1 && pages[0].uid === 80, `got ${JSON.stringify(pages)}`);
+        }
+        const item = await resolve('http://localhost/editor-visible/item/42');
+        this.check('pages_resolve_url returns the route arguments', item[0]?.uid === 80 && item[0]?.routeArguments?.mcp_item === '42',
+            `got ${JSON.stringify(item)}`);
+        for (const [name, url] of [
+            ['an unknown path', 'http://localhost/no-such-page'], ['an unknown domain', 'https://unknown.example/editor-visible'],
+            ['an unreadable page', 'http://localhost/?id=93'], ['a page outside the mounts', 'http://localhost/?id=91'],
+            ['the slug of an unreadable page', 'http://localhost/no-editor-access'],
+        ]) {
+            const pages = await resolve(url).catch(e => e.message);
+            this.check(`pages_resolve_url finds nothing for ${name}`, Array.isArray(pages) && pages.length === 0, `got ${JSON.stringify(pages)}`);
         }
 
         section('Editor: filemount containment');

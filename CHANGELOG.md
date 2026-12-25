@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
+- New tool `pages_resolve_url` finds the page behind a frontend URL. It returns the page UID, site and language, and what a route enhancer reads from the path, such as the record of a detail page. A path without a domain is looked up in every site and returns all matches. Pages the user may not read are never reported.
 - `pages_update`, `content_update` and the generated `<prefix>_update` tools can change part of a text field without resending it: pass a list of edits such as `[{"search": "old", "replace": "new"}]` as the field's value. The edits run in order, and each search text must match exactly once unless `"replaceAll": true` is set; otherwise nothing is written. Because repeating such a call is not safe, these tools no longer set `idempotentHint`.
 
 ### Security
