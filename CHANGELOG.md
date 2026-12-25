@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+- `pages_update`, `content_update` and the generated `<prefix>_update` tools can change part of a text field without resending it: pass a list of edits such as `[{"search": "old", "replace": "new"}]` as the field's value. The edits run in order, and each search text must match exactly once unless `"replaceAll": true` is set; otherwise nothing is written. Because repeating such a call is not safe, these tools no longer set `idempotentHint`.
+
 ### Security
 - Revoking a token always ends its whole grant. When the token had already been replaced by a refresh, the revoke endpoint and "Revoke" in the backend module reported success, but the tokens that replaced it kept working. A grant from before token families were introduced is covered from its next refresh on.
 - A revocation that runs at the same moment as a token refresh or a code exchange no longer misses the new tokens. Until now they could survive a password change, for example.

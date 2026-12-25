@@ -7,7 +7,9 @@ namespace MarekSkopal\MsMcpServer\Tests\Unit\Service;
 use MarekSkopal\MsMcpServer\DataHandling\LocalizationFieldOverrideHook;
 use MarekSkopal\MsMcpServer\Service\DataHandlerService;
 use MarekSkopal\MsMcpServer\Service\MmFieldNormalizer;
+use MarekSkopal\MsMcpServer\Service\RecordService;
 use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
+use MarekSkopal\MsMcpServer\Service\TextEditService;
 use MarekSkopal\MsMcpServer\Service\WorkspaceContextService;
 use Mcp\Exception\ToolCallException;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -45,6 +47,41 @@ final class DataHandlerServiceTest extends TestCase
             68,
             ['title' => 'Výsledky 2025/2026', 'slug' => '/o-lize/vysledky-2025/2026', 'hidden' => 0],
         );
+    }
+
+    public function testUpdateRecordWritesTheResultOfTextEdits(): void
+    {
+        $this->setUpPagesTca();
+        $dataHandler = $this->createMock(DataHandler::class);
+        $dataHandler->expects(self::once())->method('start')->with(['pages' => [68 => ['title' => 'Hello']]], []);
+        GeneralUtility::addInstance(DataHandler::class, $dataHandler);
+
+        $this->createService(textEditService: $this->createTextEditService())
+            ->updateRecord('pages', 68, ['title' => [['search' => 'Helo', 'replace' => 'Hello']]]);
+    }
+
+    public function testTextEditsAreRefusedWhereNoSingleRecordIsUpdated(): void
+    {
+        $this->setUpPagesTca();
+        $service = $this->createService(textEditService: $this->createTextEditService());
+        $fields = ['title' => [['search' => 'Helo', 'replace' => 'Hello']]];
+        $writes = [
+            static fn () => $service->createRecord('pages', 1, $fields),
+            static fn () => $service->updateRecords('pages', [68, 69], $fields),
+            static fn () => $service->localizeRecord('pages', 68, 1, $fields),
+            static fn () => $service->normalizeFields('pages', $fields),
+        ];
+
+        $codes = [];
+        foreach ($writes as $write) {
+            try {
+                $write();
+            } catch (ToolCallException $e) {
+                $codes[] = $e->getCode();
+            }
+        }
+
+        self::assertSame([1766600003, 1766600003, 1766600003, 1766600003], $codes);
     }
 
     public function testDataHandlerErrorLogIsRelayedToTheClient(): void
@@ -461,7 +498,20 @@ final class DataHandlerServiceTest extends TestCase
         ];
     }
 
-    private function createService(?LoggerInterface $logger = null, ?LocalizationFieldOverrideHook $hook = null, ?WorkspaceContextService $workspaceContext = null): DataHandlerService
+    private function createTextEditService(): TextEditService
+    {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('findByUid')->willReturn(['uid' => 68, 'title' => 'Helo']);
+
+        return new TextEditService($recordService, new TcaSchemaService());
+    }
+
+    private function createService(
+        ?LoggerInterface $logger = null,
+        ?LocalizationFieldOverrideHook $hook = null,
+        ?WorkspaceContextService $workspaceContext = null,
+        ?TextEditService $textEditService = null,
+    ): DataHandlerService
     {
         return new DataHandlerService(
             $this->createStub(SiteFinder::class),
@@ -470,6 +520,7 @@ final class DataHandlerServiceTest extends TestCase
             new TcaSchemaService(),
             $hook ?? new LocalizationFieldOverrideHook(),
             workspaceContext: $workspaceContext ?? new WorkspaceContextService(),
+            textEditService: $textEditService,
         );
     }
 }

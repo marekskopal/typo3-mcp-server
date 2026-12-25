@@ -417,7 +417,7 @@ The **System > MCP Server** backend module provides:
 | `pages_list` | List child pages in page-tree order with pagination. Supports language filtering and field selection. |
 | `pages_get` | Get a single page with all readable fields. |
 | `pages_create` | Create a new page. Pass fields as JSON, set language with `sysLanguageUid`. New records go to the end of the page; `position: "top"` puts them first, `afterUid` after a given record. |
-| `pages_update` | Update page fields. Pass a JSON object with field names and new values. |
+| `pages_update` | Update page fields. Pass a JSON object with field names and new values. Text fields also take [search-and-replace edits](#search-and-replace-edits). |
 | `pages_delete` | Delete a page by UID. Supports `dryRun`. |
 | `pages_copy` | Copy a page. Set `includeSubpages: true` to copy the entire subtree. |
 | `pages_move` | Move a page in the tree. Subpages move with the page. |
@@ -433,13 +433,23 @@ The **System > MCP Server** backend module provides:
 | `content_list` | List content elements on a page in sorting order, with pagination and language filtering. |
 | `content_get` | Get a single content element with all readable fields. `pi_flexform` comes back as an object, `{"<sheet>": {"<field>": value}}`. |
 | `content_create` | Create a content element. Pass fields as JSON, set language with `sysLanguageUid`. New records go to the end of the page; `position: "top"` puts them first, `afterUid` after a given record. |
-| `content_update` | Update content element fields. `pi_flexform` takes an object (sheet-keyed or flat `{"settings.x": …}`), checked against the plugin's FlexForm; only the fields named change. XML is still accepted. |
+| `content_update` | Update content element fields. Text fields also take [search-and-replace edits](#search-and-replace-edits). `pi_flexform` takes an object (sheet-keyed or flat `{"settings.x": …}`), checked against the plugin's FlexForm; only the fields named change. XML is still accepted. |
 | `content_delete` | Delete a content element by UID. Supports `dryRun`. |
 | `content_move` | Move a content element to a new position. |
 | `content_copy` | Copy a content element to a new position. |
 | `content_search` | Search content by header (plain text) or advanced conditions (JSON). Supports language filtering and sorting. |
 
 **Target positioning** (for `content_move`, `content_copy`): Provide exactly one of `targetPid` (place at the top of that page) or `afterUid` (place after that content element, on the same page and column as the sibling).
+
+#### Search-and-replace edits
+
+To change part of a long text without resending it, `pages_update`, `content_update` and the generated `<prefix>_update` tools accept a list of edits as the value of a text field:
+
+```json
+{"bodytext": [{"search": "Helo", "replace": "Hello"}, {"search": "2025", "replace": "2026", "replaceAll": true}]}
+```
+
+The edits run in order. Each `search` text must match the stored value exactly, including case and HTML, and only once unless `replaceAll` is `true`. If any edit does not match, nothing is written. This works for updates of a single record; create, batch and translate tools refuse it.
 
 ### File Management
 

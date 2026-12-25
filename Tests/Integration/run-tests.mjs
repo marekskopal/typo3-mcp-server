@@ -1188,6 +1188,8 @@ class IntegrationTestRunner {
                 `preview ${versionPreview}, delete ${versionDelete}, state ${(await states('tt_content'))[movedByVersion]}`);
 
             await this.callTool('content_update', { uid: edited, fields: JSON.stringify({ header: 'edited in ws' }) });
+            // The edits have to work on the text of the version, not on the live one.
+            await this.testTextEdits('content', edited, 'header');
             await this.callTool('content_delete', { uid: edited });
             this.check('workspace delete: an edited record is deleted',
                 (await states('tt_content'))[edited] === 'deletePlaceholder', `state is ${(await states('tt_content'))[edited]}`);
@@ -1814,6 +1816,7 @@ class IntegrationTestRunner {
             }
 
             await this.testFlexFormObject(teamUid);
+            await this.testTextEdits('mm_team', teamUid, 'title');
             await this.testInlineChildren(teamUid, pid);
 
             await this.testTool('mm_team_delete', { uid: teamUid });
@@ -1821,6 +1824,35 @@ class IntegrationTestRunner {
 
         await this.testTool('mm_group_delete', { uid: gA });
         await this.callToolSafe('mm_group_delete', { uid: gB });
+    }
+
+    /** TMS-63: a text field takes a list of search-and-replace edits; a refused list changes nothing. */
+    async testTextEdits(prefix, uid, field) {
+        const update = async (value) => {
+            try {
+                await this.callTool(`${prefix}_update`, { uid, fields: JSON.stringify({ [field]: value }) });
+                return null;
+            } catch (e) {
+                return e.message;
+            }
+        };
+        const read = async () => (await this.callTool(`${prefix}_get`, { uid }))[field];
+
+        await update('Helo big big world');
+        const applied = await update([
+            { search: 'Helo', replace: 'Hello' },
+            { search: 'big', replace: 'small', replaceAll: true },
+            { search: 'Hello small', replace: 'Hello žluť' },
+        ]);
+        this.check(`${prefix}_update: text edits run in order`,
+            applied === null && await read() === 'Hello žluť small world', `got ${applied} / ${await read()}`);
+
+        const noMatch = await update([{ search: 'Hello', replace: 'Bye' }, { search: 'missing', replace: 'x' }]);
+        const ambiguous = await update([{ search: 'l', replace: 'x' }]);
+        this.check(`${prefix}_update: refused text edits name the field and change nothing`,
+            noMatch?.includes(`"${field}"`) && noMatch.includes('edit 2') && ambiguous?.includes('more than once')
+                && await read() === 'Hello žluť small world',
+            `got "${noMatch}" / "${ambiguous}" / ${await read()}`);
     }
 
     /**
