@@ -231,6 +231,7 @@ readonly class RecordService
     /**
      * In a non-live workspace on a workspace-aware table the result carries `hasMore` instead of
      * `total`; see paginateOverlaid() for why an exact total is not available there.
+     * Elsewhere `$includeTotal = false` asks for the same, which saves the COUNT.
      *
      * @param list<string> $fields
      * @return array{records: list<array<string, mixed>>, total?: int, hasMore?: bool, workspaceOverlay?: string}
@@ -243,6 +244,7 @@ readonly class RecordService
         array $fields,
         ?int $sysLanguageUid = null,
         ?string $languageField = null,
+        bool $includeTotal = true,
     ): array {
         $this->assertReadAccess($table);
         $fields = $this->withUidForMMFields($table, $fields);
@@ -295,19 +297,7 @@ readonly class RecordService
             return $this->paginateOverlaid($queryBuilder, $table, $limit, $offset, $fields);
         }
 
-        /** @var int|string $totalResult */
-        $totalResult = $countQueryBuilder->executeQuery()->fetchOne();
-
-        $records = $queryBuilder
-            ->setMaxResults($limit)
-            ->setFirstResult($offset)
-            ->executeQuery()
-            ->fetchAllAssociative();
-
-        return [
-            'records' => $this->presentMany($table, $this->mmRelationResolver->resolveMany($table, $records, $fields)),
-            'total' => (int) $totalResult,
-        ];
+        return $this->paginate($queryBuilder, $includeTotal ? $countQueryBuilder : null, $table, $limit, $offset, $fields);
     }
 
     /**
@@ -380,6 +370,7 @@ readonly class RecordService
     /**
      * In a non-live workspace on a workspace-aware table the result carries `hasMore` instead of
      * `total`; see paginateOverlaid() for why an exact total is not available there.
+     * Elsewhere `$includeTotal = false` asks for the same, which saves the COUNT.
      *
      * @param list<string> $fields
      * @param array<string, array{operator: string, value: string}> $searchConditions field => {operator, value}
@@ -394,6 +385,7 @@ readonly class RecordService
         ?int $pid = null,
         ?string $orderBy = null,
         string $orderDirection = 'ASC',
+        bool $includeTotal = true,
     ): array
     {
         $this->assertReadAccess($table);
@@ -458,19 +450,7 @@ readonly class RecordService
             return $this->paginateOverlaid($queryBuilder, $table, $limit, $offset, $fields);
         }
 
-        /** @var int|string $totalResult */
-        $totalResult = $countQueryBuilder->executeQuery()->fetchOne();
-
-        $records = $queryBuilder
-            ->setMaxResults($limit)
-            ->setFirstResult($offset)
-            ->executeQuery()
-            ->fetchAllAssociative();
-
-        return [
-            'records' => $this->presentMany($table, $this->mmRelationResolver->resolveMany($table, $records, $fields)),
-            'total' => (int) $totalResult,
-        ];
+        return $this->paginate($queryBuilder, $includeTotal ? $countQueryBuilder : null, $table, $limit, $offset, $fields);
     }
 
     /**
@@ -791,6 +771,44 @@ readonly class RecordService
     private function overlayApplies(string $table): bool
     {
         return !$this->workspaceContext->isLive() && $this->workspaceContext->isTableWorkspaceAware($table);
+    }
+
+    /**
+     * The COUNT has to visit every match, unlike the page itself, so it runs only when the page does not
+     * already tell the total (TMS-41). Without a count query the result carries `hasMore` instead.
+     *
+     * @param list<string> $fields
+     * @return array{records: list<array<string, mixed>>, total?: int, hasMore?: bool}
+     */
+    private function paginate(
+        QueryBuilder $queryBuilder,
+        ?QueryBuilder $countQueryBuilder,
+        string $table,
+        int $limit,
+        int $offset,
+        array $fields,
+    ): array {
+        $records = $queryBuilder
+            ->setMaxResults($countQueryBuilder === null ? $limit + 1 : $limit)
+            ->setFirstResult($offset)
+            ->executeQuery()
+            ->fetchAllAssociative();
+        $found = count($records);
+        $records = array_slice($records, 0, $limit);
+        $result = ['records' => $this->presentMany($table, $this->mmRelationResolver->resolveMany($table, $records, $fields))];
+
+        if ($countQueryBuilder === null) {
+            return [...$result, 'hasMore' => $found > $limit];
+        }
+
+        if ($found < $limit && ($found > 0 || $offset === 0)) {
+            return [...$result, 'total' => $offset + $found];
+        }
+
+        /** @var int|string $total */
+        $total = $countQueryBuilder->executeQuery()->fetchOne();
+
+        return [...$result, 'total' => (int) $total];
     }
 
     /**
