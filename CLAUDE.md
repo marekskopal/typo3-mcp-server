@@ -27,7 +27,7 @@ composer install
 # Clean up expired tokens and sessions
 vendor/bin/typo3 mcp:cleanup
 
-# Serve MCP over stdio for a local AI client (the README's recommended local setup)
+# Serve MCP over stdio for a local AI client (the local setup in Documentation/Clients.md)
 vendor/bin/typo3 mcp:server --user=admin
 ```
 
@@ -35,7 +35,7 @@ vendor/bin/typo3 mcp:server --user=admin
 
 **Flow:** HTTP request to `/mcp` → `McpServerMiddleware` (Bearer token auth via OAuth) → `AuthorizationService` → `BackendUserBootstrap` → `McpServerFactory` → MCP SDK `Server` with `StreamableHttpTransport` → Tool execution → JSON response.
 
-**Stdio Flow:** `mcp:server --user=<username>` → `BackendUserBootstrap` → `McpServerFactory` → MCP SDK `Server` with `StdioTransport`. No OAuth: the CLI caller is already trusted, and the backend user is named on the command line. This is the path the README recommends for local AI clients.
+**Stdio Flow:** `mcp:server --user=<username>` → `BackendUserBootstrap` → `McpServerFactory` → MCP SDK `Server` with `StdioTransport`. No OAuth: the CLI caller is already trusted, and the backend user is named on the command line. This is the path the documentation recommends for local AI clients.
 
 **OAuth Flow:** `/.well-known/oauth-authorization-server/mcp` (RFC 8414 path-insert) → `OAuthMiddleware` handles `/mcp/oauth/authorize`, `/mcp/oauth/token`, `/mcp/oauth/register`, `/mcp/oauth/revoke` endpoints. Uses PKCE (S256), dynamic client registration (RFC 7591), token revocation (RFC 7009), protected resource metadata (RFC 9728), and IP-based rate limiting (configurable per-endpoint, 429 Too Many Requests with Retry-After). Authentication is delegated to TYPO3's real backend login: an unauthenticated `authorize` GET sets an HMAC-signed `mcp_oauth_continuation` cookie carrying the authorize URL and 302s to `/typo3/login`; the same middleware is also registered in the backend stack and bounces `/typo3/main` post-login back to the authorize endpoint, where a single-click consent screen renders outside the backend shell (so the localhost-callback 302 isn't subject to the backend's CSP).
 
@@ -160,7 +160,7 @@ In tests, assert the serialized payload with `Tests/Unit/Support/JsonResult::of(
 3. Return a result object from `Classes/Tool/Result/` (reuse one before adding another) and throw `ToolCallException` on refusal — see **Tool Result Convention**. Never `json_encode` a return value.
 4. Set `annotations: new ToolAnnotations(...)` on the attribute (`ToolAnnotationsTest` fails otherwise, since an MCP client reads a missing hint as "destructive, open world"). A read: `readOnlyHint: true, openWorldHint: false`. A write: all four hints; `destructiveHint` is true when existing content is overwritten, moved or removed. `readOnlyHint` must agree with `MutationClassifier`. Generated tools return theirs from the handler's `annotations()`
 5. The tool is auto-discovered via DI tags — no changes to `McpServerFactory` or `Services.yaml` needed
-6. Add a test in `Tests/Unit/Tool/<Category>/`
+6. Add a test in `Tests/Unit/Tool/<Category>/` and the tool to `Documentation/Tools.md`
 
 Example minimal tool:
 ```php
@@ -220,7 +220,7 @@ Classes are not `final`, so they can be mocked with PHPUnit. Uses `dg/bypass-fin
 ## Releasing
 
 1. Bump the version in **both** `ext_emconf.php` and `McpServerFactory::VERSION`, and add a `CHANGELOG.md` entry.
-   Update **`CLAUDE.md` alongside `README.md`** — this file steers AI-assisted work on the repo, so drift here compounds. Check the key-class list, the settings list, and the test count against the tree.
+   Update **`CLAUDE.md` alongside `README.md` and `Documentation/`** — the README is a short overview, every tool belongs into `Documentation/Tools.md` and every setting into `Documentation/Configuration.md`; keep both plain and brief, without implementation details. This file steers AI-assisted work on the repo, so drift here compounds. Check the key-class list, the settings list, and the test count against the tree.
 2. Push the release commit to `main` and **wait until every GitHub Actions workflow passes on that commit before creating the tag or release.** There are three workflows — `CI` (PHPStan + PHPCS + PHPUnit), `Integration Tests` (runs the tools against a real TYPO3 + database) and `Dependency Audit`. The local `vendor/bin/phpunit` suite does **not** exercise the integration suite, so a green local run is not enough. Check with `gh run list` and only proceed once all are `success`.
 3. Only then create the tag and GitHub release (`git tag -m vX.Y.Z vX.Y.Z` — tags carry a `v` prefix and must be annotated — then `gh release create`). Publishing the release triggers the `Publish to TER` workflow (`.github/workflows/ter.yml`), which uploads the tagged code to extensions.typo3.org with `typo3/tailor`. It refuses a tag whose version differs from `ext_emconf.php`, and needs the `TYPO3_API_TOKEN` repository secret. Check that it went green; for a failed run, re-run it or dispatch it by hand with the tag.
 4. **Never move or re-tag a published version** — Packagist pins a tag to its original commit and will not pick up a moved tag. If a tagged release is broken, ship a new patch version instead.
