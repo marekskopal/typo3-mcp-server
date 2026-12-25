@@ -17,3 +17,8 @@ languages:
     locale: de_DE.UTF-8
     navigationTitle: Deutsch
     flag: de
+routeEnhancers:
+  McpItem:
+    type: Simple
+    limitToPages: [80]
+    routePath: '/item/{mcp_item}'

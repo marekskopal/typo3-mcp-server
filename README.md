@@ -416,6 +416,7 @@ The **System > MCP Server** backend module provides:
 |------|-------------|
 | `pages_list` | List child pages in page-tree order with pagination. Supports language filtering and field selection. |
 | `pages_get` | Get a single page with all readable fields. |
+| `pages_resolve_url` | Find the page behind a frontend URL: UID, site, language and route arguments. A path without a domain is looked up in every site and can return several pages. |
 | `pages_create` | Create a new page. Pass fields as JSON, set language with `sysLanguageUid`. New records go to the end of the page; `position: "top"` puts them first, `afterUid` after a given record. |
 | `pages_update` | Update page fields. Pass a JSON object with field names and new values. Text fields also take [search-and-replace edits](#search-and-replace-edits). |
 | `pages_delete` | Delete a page by UID. Supports `dryRun`. |

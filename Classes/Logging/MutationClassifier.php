@@ -34,6 +34,7 @@ final class MutationClassifier
 
     /** Read-only tools whose class name carries no verb to match on. */
     private const array READ_CLASSES = [
+        'PagesResolveUrlTool',
         'PermissionCheckPageTool',
         'PermissionCheckSummaryTool',
         'PermissionCheckTableTool',
