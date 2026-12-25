@@ -1005,7 +1005,7 @@ final class DynamicToolRegistrarTest extends TestCase
         $auditLogger = $this->createMock(AuditLogger::class);
         $auditLogger->expects(self::once())
             ->method('logFailure')
-            ->with('item_list', 'tool', [10, 20, 0, ''], self::anything(), 'DB error', self::TABLE, 0);
+            ->with('item_list', 'tool', [10, 20, 0, '', true], self::anything(), 'DB error', self::TABLE, 0);
 
         $registrar = $this->makeRegistrar(
             $recordService,

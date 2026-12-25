@@ -24,6 +24,7 @@ readonly class ContentSearchTool
             . ' (e.g. {"CType":{"op":"eq","value":"text"}, "header":"Welcome"}).'
             . ' Supports operators: eq, neq, like, gt, gte, lt, lte, in, null, notNull.'
             . ' Filter by pid and/or sysLanguageUid. Use orderBy and orderDirection for sorting.'
+            . ' Pass includeTotal=false to get "hasMore" instead of "total", which is faster when many records match.'
             . ' In a non-live workspace, results are workspace-overlaid: the response carries "hasMore"'
             . ' instead of "total" (a SQL COUNT cannot be overlaid) — page with offset until hasMore is false.',
         annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
@@ -36,6 +37,7 @@ readonly class ContentSearchTool
         int $sysLanguageUid = -1,
         string $orderBy = '',
         string $orderDirection = 'ASC',
+        bool $includeTotal = true,
     ): RecordListResult {
         $readFields = $this->tcaSchemaService->getReadFields('tt_content');
         $allowedFields = array_merge(['uid', 'pid'], $readFields);
@@ -66,6 +68,7 @@ readonly class ContentSearchTool
                 $pid >= 0 ? $pid : null,
                 $resolvedOrderBy,
                 $orderDirection,
+                $includeTotal,
             ),
         );
     }

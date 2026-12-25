@@ -9,7 +9,7 @@ use JsonSerializable;
 /**
  * A paginated list of records, as returned by {@see \MarekSkopal\MsMcpServer\Service\RecordService}
  * `findByPid()` / `search()`. Outside the live workspace those carry `hasMore` instead of `total`
- * (a SQL COUNT cannot be workspace-overlaid), so both are nullable and the null one is omitted.
+ * (a SQL COUNT cannot be workspace-overlaid), as they do when the caller asked for no total, so both are nullable and the null one is omitted.
  */
 readonly class RecordListResult implements JsonSerializable
 {

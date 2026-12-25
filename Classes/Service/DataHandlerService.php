@@ -27,6 +27,7 @@ readonly class DataHandlerService
         private LocalizationFieldOverrideHook $localizationFieldOverrideHook = new LocalizationFieldOverrideHook(),
         private ?FlexFormFieldConverter $flexFormFieldConverter = null,
         private WorkspaceContextService $workspaceContext = new WorkspaceContextService(),
+        private ?TextEditService $textEditService = null,
     ) {
     }
 
@@ -40,6 +41,8 @@ readonly class DataHandlerService
      */
     public function normalizeFields(string $table, array $fields): array
     {
+        $this->textEditService?->refuse($table, $fields);
+
         return $this->mmFieldNormalizer->normalize($table, $fields);
     }
 
@@ -50,7 +53,7 @@ readonly class DataHandlerService
     public function createRecord(string $table, int $pid, array $fields): int
     {
         $newId = 'NEW' . bin2hex(random_bytes(8));
-        $fields = $this->mmFieldNormalizer->normalize($table, $fields);
+        $fields = $this->normalizeFields($table, $fields);
         $fields = $this->convertFlexForms($table, $fields, null, $pid);
         $fields['pid'] = $pid;
 
@@ -76,9 +79,10 @@ readonly class DataHandlerService
         }
     }
 
-    /** @param array<string, mixed> $fields */
+    /** @param array<string, mixed> $fields A text field may hold search-and-replace edits, see TextEditService */
     public function updateRecord(string $table, int $uid, array $fields): void
     {
+        $fields = $this->textEditService?->apply($table, $uid, $fields) ?? $fields;
         $fields = $this->mmFieldNormalizer->normalize($table, $fields);
         $fields = $this->convertFlexForms($table, $fields, $uid);
         $originalRequest = $table === 'pages' ? $this->ensureSiteContext($uid) : null;
@@ -192,7 +196,7 @@ readonly class DataHandlerService
      */
     public function updateRecords(string $table, array $uids, array $fields): void
     {
-        $fields = $this->mmFieldNormalizer->normalize($table, $fields);
+        $fields = $this->normalizeFields($table, $fields);
         $datamap = [];
         foreach ($uids as $uid) {
             // A FlexForm object is resolved against each record's own data structure.
@@ -395,7 +399,7 @@ readonly class DataHandlerService
      */
     public function localizeRecord(string $table, int $uid, int $targetLanguageId, array $fields = []): int
     {
-        $fields = $this->mmFieldNormalizer->normalize($table, $fields);
+        $fields = $this->normalizeFields($table, $fields);
         // The translation has the type, and so the FlexForm data structure, of its source record.
         $fields = $this->convertFlexForms($table, $fields, $uid);
         $originalRequest = $table === 'pages' ? $this->ensureSiteContext($uid) : null;

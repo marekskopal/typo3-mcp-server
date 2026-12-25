@@ -7,6 +7,7 @@ namespace MarekSkopal\MsMcpServer\Tests\Unit\Tool\Table;
 use MarekSkopal\MsMcpServer\Logging\AuditLogger;
 use MarekSkopal\MsMcpServer\Service\DataHandlerService;
 use MarekSkopal\MsMcpServer\Service\RecordService;
+use MarekSkopal\MsMcpServer\Service\TextEditService;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordDeletedResult;
 use MarekSkopal\MsMcpServer\Tool\Result\RecordUpdatedResult;
 use MarekSkopal\MsMcpServer\Tool\Table\Handler\CreateHandler;
@@ -103,7 +104,10 @@ final class TableToolFactoryTest extends TestCase
 
         self::assertSame('', $config->mmFieldHint());
         self::assertSame('', $config->mmReadHint());
-        self::assertStringEndsWith('Available fields: title, body.', $this->factory()->update($config)->description());
+        self::assertStringEndsWith(
+            'Available fields: title, body.' . TextEditService::HINT,
+            $this->factory()->update($config)->description(),
+        );
         self::assertStringEndsWith('not an error.', $this->factory()->get($config)->description());
         self::assertStringStartsWith('Get a single Thing record by its uid.', $this->factory()->get($config)->description());
     }
@@ -128,11 +132,11 @@ final class TableToolFactoryTest extends TestCase
         // The variant exists because the signature *is* the tool's schema: only the translatable
         // one exposes sysLanguageUid.
         self::assertSame(
-            ['pid', 'limit', 'offset', 'selectFields'],
+            ['pid', 'limit', 'offset', 'selectFields', 'includeTotal'],
             $this->parameterNames($plain),
         );
         self::assertSame(
-            ['pid', 'limit', 'offset', 'sysLanguageUid', 'selectFields'],
+            ['pid', 'limit', 'offset', 'sysLanguageUid', 'selectFields', 'includeTotal'],
             $this->parameterNames($translatable),
         );
     }

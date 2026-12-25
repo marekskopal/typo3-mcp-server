@@ -30,7 +30,7 @@ readonly class WorkspaceToolRegistrar
 
     private const int STAGE_READY_TO_PUBLISH = -10;
 
-    private const array WORKSPACE_LIST_FIELDS = [
+    private const array WORKSPACE_FIELDS = [
         'uid',
         'title',
         'adminusers',
@@ -41,6 +41,9 @@ readonly class WorkspaceToolRegistrar
         'custom_stages',
         'publish_access',
     ];
+
+    /** Who else is in the workspace, and what it is limited to: for admins only, like the table itself. */
+    private const array WORKSPACE_ADMIN_FIELDS = ['adminusers', 'members', 'db_mountpoints', 'file_mountpoints'];
 
     public function __construct(
         private RecordService $recordService,
@@ -69,51 +72,33 @@ readonly class WorkspaceToolRegistrar
 
     private function registerListTool(Builder $builder): void
     {
-        $recordService = $this->recordService;
+        $connectionPool = $this->connectionPool;
         $logger = $this->logger;
         $auditLogger = $this->auditLogger;
 
         $builder->addTool(
-            handler: static function () use ($recordService, $logger, $auditLogger): WorkspaceListResult {
+            handler: static function () use ($connectionPool, $logger, $auditLogger): WorkspaceListResult {
                 return RegistrarToolRunner::run(
                     'workspace_list',
                     $auditLogger,
                     $logger,
-                    static function () use ($recordService): WorkspaceListResult {
-                        $beUser = self::requireBackendUser();
-
-                        $result = $recordService->search(
-                            self::WORKSPACE_TABLE,
-                            [],
-                            500,
-                            0,
-                            self::WORKSPACE_LIST_FIELDS,
-                            null,
-                            'uid',
-                            'ASC',
-                        );
+                    static function () use ($connectionPool): WorkspaceListResult {
+                        $workspaces = [
+                            0 => ['uid' => 0, 'title' => 'Live workspace'],
+                        ] + self::findWorkspaces($connectionPool, ['uid', 'title', 'adminusers', 'members']);
 
                         $accessible = [];
-                        // Live workspace is implicitly accessible
-                        $accessible[] = ['uid' => 0, 'title' => 'Live workspace', 'access' => 'online'];
-
-                        foreach ($result['records'] as $row) {
-                            /** @var int|string $rawUid */
-                            $rawUid = $row['uid'] ?? 0;
-                            $uid = (int) $rawUid;
-                            // @phpstan-ignore method.internal
-                            $access = $beUser->checkWorkspace($uid);
-                            if ($access === false) {
+                        foreach ($workspaces as $uid => $workspace) {
+                            $access = self::accessTo($workspace);
+                            if ($access === null) {
                                 continue;
                             }
-                            /** @var string $rawTitle */
-                            $rawTitle = $row['title'] ?? '';
-                            /** @var string $rawAccess */
-                            $rawAccess = $access['_ACCESS'] ?? '';
+
+                            $title = $workspace['title'] ?? '';
                             $accessible[] = [
                                 'uid' => $uid,
-                                'title' => $rawTitle,
-                                'access' => $rawAccess,
+                                'title' => is_string($title) ? $title : '',
+                                'access' => $access,
                             ];
                         }
 
@@ -123,7 +108,7 @@ readonly class WorkspaceToolRegistrar
                 );
             },
             name: 'workspace_list',
-            description: 'List workspaces accessible to the current backend user, including the implicit live workspace (uid 0).'
+            description: 'List workspaces accessible to the current backend user, including the live workspace (uid 0) if they may work in it.'
                 . ' Returns uid, title, and access level (online, member, reviewer, owner, admin).',
             annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
         );
@@ -131,7 +116,7 @@ readonly class WorkspaceToolRegistrar
 
     private function registerGetTool(Builder $builder): void
     {
-        $recordService = $this->recordService;
+        $connectionPool = $this->connectionPool;
         $logger = $this->logger;
         $auditLogger = $this->auditLogger;
 
@@ -139,7 +124,7 @@ readonly class WorkspaceToolRegistrar
             handler: static function (
                 int $workspaceId,
             ) use (
-                $recordService,
+                $connectionPool,
                 $logger,
                 $auditLogger
             ): WorkspaceResult|RecordNotFoundResult {
@@ -147,30 +132,36 @@ readonly class WorkspaceToolRegistrar
                     'workspace_get',
                     $auditLogger,
                     $logger,
-                    static function () use ($recordService, $workspaceId): WorkspaceResult|RecordNotFoundResult {
-                        $beUser = self::requireBackendUser();
-                        // @phpstan-ignore method.internal
-                        $access = $beUser->checkWorkspace($workspaceId);
-                        if ($access === false) {
-                            throw new ToolCallException('Workspace not accessible to current user');
-                        }
-
-                        /** @var string $accessLabel */
-                        $accessLabel = $access['_ACCESS'] ?? '';
-
-                        if ($workspaceId === 0) {
-                            return new WorkspaceResult(
-                                ['uid' => 0, 'title' => 'Live workspace'],
-                                $accessLabel !== '' ? $accessLabel : 'online',
-                            );
-                        }
-
-                        $record = $recordService->findByUid(self::WORKSPACE_TABLE, $workspaceId, self::WORKSPACE_LIST_FIELDS);
-                        if ($record === null) {
+                    static function () use ($connectionPool, $workspaceId): WorkspaceResult|RecordNotFoundResult {
+                        $isAdmin = self::requireBackendUser()->isAdmin();
+                        $workspace = $workspaceId === 0
+                            ? ['uid' => 0, 'title' => 'Live workspace']
+                            : (self::findWorkspaces($connectionPool, self::WORKSPACE_FIELDS, $workspaceId)[$workspaceId] ?? null);
+                        if ($workspace === null && $isAdmin) {
                             return new RecordNotFoundResult(self::WORKSPACE_TABLE, $workspaceId, 'Workspace not found');
                         }
 
-                        return new WorkspaceResult($record, $accessLabel);
+                        // One answer for a missing workspace and one the user does not belong to.
+                        $access = $workspace === null ? null : self::accessTo($workspace);
+                        if ($workspace === null || $access === null) {
+                            throw new ToolCallException('Workspace not accessible to current user');
+                        }
+
+                        if ($workspaceId === 0) {
+                            return new WorkspaceResult($workspace, $access);
+                        }
+
+                        $stages = self::findStages($connectionPool, $workspaceId);
+
+                        return new WorkspaceResult(
+                            $isAdmin ? $workspace : array_diff_key($workspace, array_flip(self::WORKSPACE_ADMIN_FIELDS)),
+                            $access,
+                            array_map(
+                                static fn (int $uid, string $title): array => ['uid' => $uid, 'title' => $title],
+                                array_keys($stages),
+                                $stages,
+                            ),
+                        );
                     },
                     arguments: [$workspaceId],
                     tableName: self::WORKSPACE_TABLE,
@@ -178,7 +169,8 @@ readonly class WorkspaceToolRegistrar
                 );
             },
             name: 'workspace_get',
-            description: 'Get workspace metadata by uid. Returns title, custom_stages flag, and current user access level.'
+            description: 'Get workspace metadata by uid. Returns title, custom_stages flag, current user access level,'
+                . ' and the stages in order, whose uids workspace_stage_set takes.'
                 . ' Use uid 0 for the live workspace.',
             annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
         );
@@ -504,12 +496,6 @@ readonly class WorkspaceToolRegistrar
                         );
                     }
 
-                    $beUser = self::requireBackendUser();
-                    // @phpstan-ignore method.internal
-                    if (!$beUser->workspaceCheckStageForCurrent($stage)) {
-                        throw new ToolCallException('Stage ' . $stage . ' is not accessible to the current user');
-                    }
-
                     $workspaceId = (int) self::requireBackendUser()->workspace;
                     $row = self::loadVersionRow(
                         $recordService,
@@ -523,18 +509,53 @@ readonly class WorkspaceToolRegistrar
                         throw self::versionNotFound($table, $workspaceVersionUid, $workspaceId);
                     }
 
+                    $stages = self::findStages($connectionPool, $workspaceId);
+                    $stageList = ' Stages of this workspace in order: ' . implode(', ', array_map(
+                        static fn (int $uid, string $title): string => $uid . ' (' . $title . ')',
+                        array_keys($stages),
+                        $stages,
+                    )) . '.';
+                    $currentStage = self::stageOf($row);
+                    if (!self::maySendTo($stage, $currentStage, array_keys($stages), $workspaceId)) {
+                        throw new ToolCallException(
+                            'You cannot send this version from stage ' . $currentStage . ' to stage ' . $stage . '.' . $stageList,
+                        );
+                    }
+
                     // Not a field update: DataHandler ignores t3ver_stage in a datamap and resets the stage to 0.
-                    $dataHandlerService->processCommand([
-                        $table => [
-                            $workspaceVersionUid => [
-                                'version' => [
-                                    'action' => 'setStage',
-                                    'stageId' => $stage,
-                                    'comment' => '',
+                    try {
+                        $dataHandlerService->processCommand([
+                            $table => [
+                                $workspaceVersionUid => [
+                                    'version' => [
+                                        'action' => 'setStage',
+                                        'stageId' => $stage,
+                                        'comment' => '',
+                                    ],
                                 ],
                             ],
-                        ],
-                    ]);
+                        ]);
+                    } catch (ToolCallException $e) {
+                        // Core moves the inline and file children too, each checked on its own.
+                        $row = self::loadVersionRow(
+                            $recordService,
+                            $connectionPool,
+                            $permissionService,
+                            $table,
+                            $workspaceVersionUid,
+                            $workspaceId,
+                        );
+                        $moved = $row !== null && $stage !== $currentStage && self::stageOf($row) === $stage;
+
+                        throw new ToolCallException(
+                            $moved
+                                ? 'The version is now in stage ' . $stage . ', but TYPO3 refused to move some of its dependent records,'
+                                    . ' which may already be there. ' . $e->getMessage()
+                                : $e->getMessage() . $stageList,
+                            $e->getCode(),
+                            $e,
+                        );
+                    }
 
                     return new RecordUpdatedResult($workspaceVersionUid, ['t3ver_stage']);
                 }, arguments: [$table, $workspaceVersionUid, $stage], tableName: $table, recordUid: $workspaceVersionUid);
@@ -542,9 +563,58 @@ readonly class WorkspaceToolRegistrar
             name: 'workspace_stage_set',
             description: 'Move a workspace version to a different stage. Pass table, workspaceVersionUid, and stage.'
                 . ' Built-in stages: 0 = editing, -10 = ready to publish.'
-                . ' Custom stage uids (>0) reference sys_workspace_stage. Validates current user access via workspaceCheckStageForCurrent.',
+                . ' Custom stages between them are named by their sys_workspace_stage uid (>0).'
+                . ' A workspace member can send a version from a stage they are responsible for to the next one or back,'
+                . ' but not skip a stage; owners and admins can set any stage. A refusal lists the stages in order.',
             annotations: new ToolAnnotations(readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false),
         );
+    }
+
+    /**
+     * Reads sys_workspace directly, as core's WorkspaceService does: the table is marked adminOnly, so RecordService
+     * refuses it to the members. The caller has to ask accessTo() about every row.
+     *
+     * @param list<string> $fields
+     * @return array<int, array<string, mixed>> by uid
+     */
+    private static function findWorkspaces(ConnectionPool $connectionPool, array $fields, ?int $uid = null): array
+    {
+        $queryBuilder = $connectionPool->getQueryBuilderForTable(self::WORKSPACE_TABLE);
+        $queryBuilder
+            ->select(...$fields)
+            ->from(self::WORKSPACE_TABLE)
+            ->orderBy('uid');
+        if ($uid !== null) {
+            $queryBuilder->where(
+                $queryBuilder->expr()->eq('uid', $queryBuilder->createNamedParameter($uid, ParameterType::INTEGER)),
+            );
+        }
+
+        $workspaces = [];
+        foreach ($queryBuilder->executeQuery()->fetchAllAssociative() as $row) {
+            /** @var int|string $rowUid */
+            $rowUid = $row['uid'];
+            $workspaces[(int) $rowUid] = $row;
+        }
+
+        return $workspaces;
+    }
+
+    /**
+     * @param array<string, mixed> $workspace with adminusers and members, unless it is the live workspace
+     * @return string|null null when the current user may not work in it
+     */
+    private static function accessTo(array $workspace): ?string
+    {
+        // @phpstan-ignore method.internal
+        $access = self::requireBackendUser()->checkWorkspace($workspace);
+        if ($access === false) {
+            return null;
+        }
+
+        $label = $access['_ACCESS'] ?? '';
+
+        return is_string($label) ? $label : '';
     }
 
     private static function requireBackendUser(): BackendUserAuthentication
@@ -633,6 +703,61 @@ readonly class WorkspaceToolRegistrar
                 . '. Check the uid against workspace_changes_list, and use workspace_switch if the version belongs'
                 . ' to another workspace.',
         );
+    }
+
+    /**
+     * Core's rule for a member: back, or to the next stage. Core applies it only since 13.4.42 / 14.3.14, and
+     * the version range of ext_emconf.php lets an older v14 in. Whether the member may take the version out of
+     * its current stage is checked by every core version.
+     *
+     * @param list<int> $stages
+     */
+    private static function maySendTo(int $stage, int $currentStage, array $stages, int $workspaceId): bool
+    {
+        // @phpstan-ignore method.internal
+        $access = self::requireBackendUser()->checkWorkspace($workspaceId);
+        if (is_array($access) && in_array($access['_ACCESS'] ?? null, ['admin', 'owner'], true)) {
+            return true;
+        }
+
+        $position = array_search($currentStage, $stages, true);
+
+        return $position !== false && in_array($stage, array_slice($stages, 0, $position + 2), true);
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function stageOf(array $row): int
+    {
+        $stage = $row['t3ver_stage'] ?? 0;
+
+        return is_numeric($stage) ? (int) $stage : 0;
+    }
+
+    /**
+     * Members cannot read sys_workspace_stage, so a refusal is the only thing that tells them the uid of a custom stage.
+     *
+     * @return array<int, string> title by uid, in the order of the workflow
+     */
+    private static function findStages(ConnectionPool $connectionPool, int $workspaceId): array
+    {
+        $queryBuilder = $connectionPool->getQueryBuilderForTable('sys_workspace_stage');
+        $rows = $queryBuilder
+            ->select('uid', 'title')
+            ->from('sys_workspace_stage')
+            ->where($queryBuilder->expr()->eq('parentid', $queryBuilder->createNamedParameter($workspaceId, ParameterType::INTEGER)))
+            ->orderBy('sorting')
+            ->addOrderBy('uid')
+            ->executeQuery()
+            ->fetchAllAssociative();
+
+        $stages = [0 => 'editing'];
+        foreach ($rows as $row) {
+            /** @var array{uid: int|string, title: string|null} $row */
+            $stages[(int) $row['uid']] = $row['title'] ?? '';
+        }
+        $stages[self::STAGE_READY_TO_PUBLISH] = 'ready to publish';
+
+        return $stages;
     }
 
     private static function stateLabel(int $state): string

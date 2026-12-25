@@ -37,7 +37,9 @@ final readonly class TranslatableListHandler extends AbstractTableToolHandler
     {
         return 'List ' . $this->config->subject() . 's by parent page ID with pagination.'
             . ' Use sysLanguageUid to filter by language (0 = default, -1 = all).'
-            . ' Use selectFields (comma-separated) to choose which fields to return.' . $this->config->mmReadHint();
+            . ' Use selectFields (comma-separated) to choose which fields to return.'
+            . ' Pass includeTotal=false to get "hasMore" instead of "total", which is faster when many records match.'
+            . $this->config->mmReadHint();
     }
 
     public function annotations(): ToolAnnotations
@@ -51,10 +53,11 @@ final readonly class TranslatableListHandler extends AbstractTableToolHandler
         int $offset = 0,
         int $sysLanguageUid = -1,
         string $selectFields = '',
+        bool $includeTotal = true,
     ): RecordListResult
     {
         return $this->run(
-            function () use ($pid, $limit, $offset, $sysLanguageUid, $selectFields): RecordListResult {
+            function () use ($pid, $limit, $offset, $sysLanguageUid, $selectFields, $includeTotal): RecordListResult {
                 $languageField = $this->config->languageField;
                 $fields = SelectedFields::resolve($selectFields, $this->config);
 
@@ -70,11 +73,12 @@ final readonly class TranslatableListHandler extends AbstractTableToolHandler
                     $fields,
                     $sysLanguageUid >= 0 ? $sysLanguageUid : null,
                     $sysLanguageUid >= 0 ? $languageField : null,
+                    $includeTotal,
                 );
 
                 return RecordListResult::fromQuery($result);
             },
-            [$pid, $limit, $offset, $sysLanguageUid, $selectFields],
+            [$pid, $limit, $offset, $sysLanguageUid, $selectFields, $includeTotal],
         );
     }
 }

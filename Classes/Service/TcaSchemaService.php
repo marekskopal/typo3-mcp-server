@@ -331,6 +331,12 @@ readonly class TcaSchemaService
         return $fields;
     }
 
+    /** Whether the current user may see the column; system columns such as the description count, unlike in getReadFields(). */
+    public function isFieldAccessible(string $tableName, string $fieldName): bool
+    {
+        return $this->isAccessibleColumn($this->getTca($tableName) ?? [], $tableName, $fieldName);
+    }
+
     /**
      * A column's TCA `config`, or an empty array when the table or column is unknown.
      *

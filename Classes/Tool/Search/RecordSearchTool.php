@@ -29,6 +29,7 @@ readonly class RecordSearchTool
             . ' Pass an empty string or "{}" for no field filter (useful to list everything in a pid).'
             . ' Optionally filter by pid. Use orderBy to sort results by a field name and orderDirection (ASC or DESC).'
             . ' Returns matching records with pagination.'
+            . ' Pass includeTotal=false to get "hasMore" instead of "total", which is faster when many records match.'
             . ' In a non-live workspace, results are workspace-overlaid: the response carries "hasMore"'
             . ' instead of "total" (a SQL COUNT cannot be overlaid) — page with offset until hasMore is false.'
             . ' Many-to-many relation fields (select/group with an MM table) are returned as lists of related UIDs'
@@ -43,6 +44,7 @@ readonly class RecordSearchTool
         int $pid = -1,
         string $orderBy = '',
         string $orderDirection = 'ASC',
+        bool $includeTotal = true,
     ): RecordListResult
     {
         $readFields = $this->tcaSchemaService->getReadFields($tableName);
@@ -77,6 +79,7 @@ readonly class RecordSearchTool
             $pid >= 0 ? $pid : null,
             $resolvedOrderBy,
             $orderDirection,
+            $includeTotal,
         );
 
         return RecordListResult::fromQuery($result, $ignoredFields);

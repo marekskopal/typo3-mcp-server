@@ -6,6 +6,7 @@ namespace MarekSkopal\MsMcpServer\Service;
 
 use TYPO3\CMS\Backend\Utility\BackendUtility;
 use TYPO3\CMS\Core\Authentication\BackendUserAuthentication;
+use TYPO3\CMS\Core\Database\ConnectionPool;
 use TYPO3\CMS\Core\Database\Query\QueryBuilder;
 use TYPO3\CMS\Core\Database\Query\Restriction\DeletedRestriction;
 use TYPO3\CMS\Core\Database\Query\Restriction\WorkspaceRestriction;
@@ -14,6 +15,9 @@ use TYPO3\CMS\Core\Versioning\VersionState;
 
 readonly class WorkspaceContextService
 {
+    /** Uids per query: enough for a page of records, and below the limits on the length of a query. */
+    private const int UID_CHUNK = 1000;
+
     public function getCurrentWorkspaceId(): int
     {
         if (!isset($GLOBALS['BE_USER']) || !$GLOBALS['BE_USER'] instanceof BackendUserAuthentication) {
@@ -71,6 +75,15 @@ readonly class WorkspaceContextService
         return is_numeric($state) ? VersionState::tryFrom((int) $state) : null;
     }
 
+    /** The uid of the version the current workspace holds for a record given by its live uid, if any. */
+    public function findVersionUid(string $table, int $uid): ?int
+    {
+        $version = BackendUtility::getWorkspaceVersionOfRecord($this->getCurrentWorkspaceId(), $table, $uid, 'uid');
+        $versionUid = is_array($version) ? $version['uid'] ?? null : null;
+
+        return is_numeric($versionUid) ? (int) $versionUid : null;
+    }
+
     /**
      * Where the current workspace has a record given by its live uid. Two equal answers around a move
      * mean that DataHandler did not move the record.
@@ -109,8 +122,8 @@ readonly class WorkspaceContextService
 
     /**
      * The uid of the live record behind $uid: $uid itself for a record of its own, the original for a
-     * record moved in the current workspace, and null for any other version. Reads return a moved
-     * record on its new page under the uid of the version, so that one has to be accepted.
+     * record moved in the current workspace, and null for any other version. `_ORIG_uid` in a read
+     * names the version of a moved record, so that one has to be accepted.
      */
     public function resolveLiveUid(string $table, int $uid): ?int
     {
@@ -157,11 +170,97 @@ readonly class WorkspaceContextService
      */
     public function overlay(string $table, array $row): ?array
     {
+        return $this->overlayRow($table, $row, false);
+    }
+
+    /**
+     * overlayMany() for a query that selects by position or content rather than by uid. Such a query
+     * finds a moved record twice: the live row at the old place and the move pointer at the new one.
+     * Only the latter is kept, in the shape of any other overlaid row: `uid` is the live uid and
+     * `_ORIG_uid` that of the version.
+     *
+     * @param list<array<string, mixed>> $rows with `t3ver_oid`, which is removed from the result
+     * @return array<int, array<string, mixed>> under the keys of $rows
+     */
+    public function overlayList(string $table, array $rows): array
+    {
+        if ($this->isLive() || !$this->isTableWorkspaceAware($table)) {
+            return $rows;
+        }
+
+        $changed = $this->findChangedUids($table, $rows);
+        $overlaid = [];
+        foreach ($rows as $key => $row) {
+            $liveUid = $this->uidOf($row, 't3ver_oid');
+            // WorkspaceRestriction lets no other version through than a move pointer.
+            $result = match (true) {
+                $liveUid > 0 => ['uid' => $liveUid, '_ORIG_uid' => $row['uid'] ?? null] + $row,
+                isset($changed[$this->uidOf($row)]) => $this->overlayRow($table, $row, true),
+                default => $row,
+            };
+            if ($result === null) {
+                continue;
+            }
+
+            unset($result['t3ver_oid']);
+            $overlaid[$key] = $result;
+        }
+
+        return $overlaid;
+    }
+
+    /**
+     * The uids among $rows that the current workspace holds a version for, or that were created in it.
+     * workspaceOL() looks for the version with a query per row and leaves all other rows as they are.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return array<int, true>
+     */
+    private function findChangedUids(string $table, array $rows): array
+    {
+        // A move pointer is a version itself.
+        $records = array_filter($rows, fn (array $row): bool => $this->uidOf($row, 't3ver_oid') === 0);
+
+        $changed = [];
+        foreach (array_chunk(array_map($this->uidOf(...), $records), self::UID_CHUNK) as $uids) {
+            $queryBuilder = GeneralUtility::makeInstance(ConnectionPool::class)->getQueryBuilderForTable($table);
+            $queryBuilder->getRestrictions()->removeAll()->add(GeneralUtility::makeInstance(DeletedRestriction::class));
+            $expr = $queryBuilder->expr();
+            $versions = $queryBuilder
+                ->select('uid', 't3ver_oid')
+                ->from($table)
+                ->where(
+                    $expr->eq('t3ver_wsid', $this->getCurrentWorkspaceId()),
+                    $expr->or($expr->in('t3ver_oid', $uids), $expr->in('uid', $uids)),
+                )
+                ->executeQuery()
+                ->fetchAllAssociative();
+
+            foreach ($versions as $version) {
+                $changed[$this->uidOf($version, 't3ver_oid') ?: $this->uidOf($version)] = true;
+            }
+        }
+
+        return $changed;
+    }
+
+    /** @param array<string, mixed> $row */
+    private function uidOf(array $row, string $field = 'uid'): int
+    {
+        return is_numeric($row[$field] ?? null) ? (int) $row[$field] : 0;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>|null
+     */
+    private function overlayRow(string $table, array $row, bool $dropMoved): ?array
+    {
         if ($this->isLive() || !$this->isTableWorkspaceAware($table)) {
             return $row;
         }
 
-        BackendUtility::workspaceOL($table, $row, $this->getCurrentWorkspaceId());
+        BackendUtility::workspaceOL($table, $row, $this->getCurrentWorkspaceId(), $dropMoved);
 
         if (!is_array($row)) {
             return null;

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Added
+- New tool `pages_resolve_url` finds the page behind a frontend URL. It returns the page UID, site and language, and what a route enhancer reads from the path, such as the record of a detail page. A path without a domain is looked up in every site and returns all matches. Pages the user may not read are never reported.
+- `pages_update`, `content_update` and the generated `<prefix>_update` tools can change part of a text field without resending it: pass a list of edits such as `[{"search": "old", "replace": "new"}]` as the field's value. The edits run in order, and each search text must match exactly once unless `"replaceAll": true` is set; otherwise nothing is written. Because repeating such a call is not safe, these tools no longer set `idempotentHint`.
+
 ### Security
 - `file_search` keeps to the user's file mounts exactly. The comparison ignored case and accents, so a user with a mount on `/team/` also found the names, paths and sizes of files in a separate folder `/Team/` or `/téam/`. A user without permission to read folders no longer finds any files, as in the backend.
 - Revoking a token always ends its whole grant. When the token had already been replaced by a refresh, the revoke endpoint and "Revoke" in the backend module reported success, but the tokens that replaced it kept working. A grant from before token families were introduced is covered from its next refresh on.
@@ -15,7 +19,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Reads about a page check that the user may see it. `site_languages`, the backend layout resource and the two translation prompts answered for any page, `typo3://sites` listed every site, and `workspace_changes_list` included uid, pid and stage of changes outside the user's web mounts. A page or version out of reach is now answered like a missing one, also by `workspace_publish`, `workspace_discard` and `workspace_stage_set`, and `typo3://sites` lists the sites that overlap the user's web mounts. Nothing changes for administrators.
 - MCP access follows `[BE][adminOnly]` and `backend:lock`. An editor's token kept working while the backend was restricted to administrators or locked for maintenance. Over HTTP a user who is kept out now gets `403`, and `503` while the backend is locked, on `/mcp` and on the consent screen, so an open backend session can no longer be used to authorize a new client either. Existing tokens stay valid. The stdio transport is unchanged: TYPO3 already refuses every CLI command while `adminOnly` is `1` or `-1`.
 
+### Changed
+- The README is now a short overview, and the details have moved to `Documentation/`. The setup of the AI clients is corrected, `extension:setup` is the only installation step, and the documentation states that a Composer installation is required.
+- `workspace_stage_set` lets a workspace member send a version to the next stage or back, as the backend does. Until now only owners and admins could set "ready to publish". A refusal lists the stages of the workspace in order.
+- Reads by a non-admin are much faster on large sites. The database now walks the user's page tree itself, instead of receiving the UID of every page the user can reach with every query. On a tree of 30,000 pages an editor's `content_get` went from about 850 ms to 50 ms.
+- `pages_tree` loads the tree with one query per level instead of two per page. A tree of 500 pages took an editor on a site with 30,000 pages up to 12 s and now takes about 0.5 s or less in the live workspace.
+- Lists, searches, counts and `pages_tree` are faster in a workspace. The versions of all records are looked up together instead of one by one: a `record_count` over 10,000 records went from 9 s to about 0.1 s.
+- Lists and searches count the matching records only when needed: a page with fewer records than `limit` already tells the total. With the new parameter `includeTotal=false`, `pages_list`, `content_list`, the generated `<prefix>_list` tools, `pages_search`, `content_search` and `record_search` never count and return `hasMore` instead of `total`.
+- Lists and searches that select many-to-many fields read each field with one query for all records instead of one per record. A list of 500 records with two such fields went from about 300 ms to 25 ms.
+
 ### Fixed
+- `workspace_list` and `workspace_get` work for workspace members. They failed with an internal error for everyone but admins since 1.4.0. `workspace_get` also returns the stages in order, and gives the owners, members and mounts to admins only. `workspace_list` includes the live workspace only if the user may work in it.
+- Over stdio, a page created by a non-admin can be read right away. It stayed invisible to them until the server was restarted.
+- In a workspace, a moved record is listed once, at its new place and under its live UID. Lists, searches, counts, `pages_tree` and `file_reference_list` also returned it at its old place, and `pages_tree` showed a moved page without its subpages.
+- In a workspace, a record created at the bottom of a page stays on that page when the page's last record was moved away. It was created on the page that record had been moved to.
 - Search terms with a backslash, such as a PHP namespace, match in all search tools and in `file_search`.
 - `file_search` no longer returns files that TYPO3 has marked as missing.
 - `file_list` and `file_search` treat a negative `offset` as 0.

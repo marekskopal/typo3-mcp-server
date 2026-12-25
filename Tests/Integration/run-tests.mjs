@@ -379,6 +379,23 @@ class IntegrationTestRunner {
         }
 
         // Plain text searches the table's label field, as pages_search / content_search do.
+        // The total is optional, and skipping the count must not change which records come back.
+        for (const [tool, args] of [
+            ['pages_search', { search: '{"uid":{"gt":"0"}}' }],
+            ['record_search', { tableName: 'pages', search: '' }],
+            ['pages_list', { pid: 0 }],
+        ]) {
+            const all = await this.callToolSafe(tool, { ...args, limit: 500 });
+            const full = await this.callToolSafe(tool, { ...args, limit: 1 });
+            const untotalled = await this.callToolSafe(tool, { ...args, limit: 1, includeTotal: false });
+            this.check(`${tool}: total is the same whether counted or known from the page`,
+                all?.total === all?.records?.length && full?.total === all?.total, `got ${all?.total} and ${full?.total}`);
+            this.check(`${tool}: includeTotal=false returns hasMore instead of total`,
+                untotalled && !('total' in untotalled) && untotalled.hasMore === all?.total > 1
+                    && JSON.stringify(untotalled.records) === JSON.stringify(full?.records),
+                `got ${JSON.stringify(untotalled)}`);
+        }
+
         const plain = await this.testTool('record_search', { tableName: 'pages', search: 'Integration Test' });
         this.check('record_search: plain-text term matches the label field',
             (plain?.total ?? 0) >= 1 && plain.records.every(r => String(r.title).includes('Integration Test')),
@@ -660,6 +677,12 @@ class IntegrationTestRunner {
                 targetLanguageId: 1,
                 fields: JSON.stringify({ title: 'MCP Uebersetzte Seite', hidden: 0 }),
             });
+            if (translated?.uid) {
+                const { slug } = await this.callTool('pages_get', { uid: translated.uid });
+                const { pages } = await this.testTool('pages_resolve_url', { url: `http://localhost/de${slug}` });
+                this.check('pages_resolve_url: a translated URL gives the default-language page and the language',
+                    pages?.length === 1 && pages[0].uid === pageUid && pages[0].languageId === 1, `got ${JSON.stringify(pages)} for ${slug}`);
+            }
 
             const page = translated?.uid ? await this.callToolSafe('pages_get', { uid: translated.uid }) : null;
             const tool = 'record_translate (fields in the same run)';
@@ -776,9 +799,8 @@ class IntegrationTestRunner {
             many.anchor = uids[0];
             await afterCreate();
             const [a, b, c, d] = uids;
-            // In a workspace the list repeats a moved live record at its old position, further down here.
             const order = async () =>
-                [...new Set((await this.callTool('content_list', { pid, limit: 100 })).records.map(r => r.header))].join('');
+                (await this.callTool('content_list', { pid, limit: 100 })).records.map(r => r.header).join('');
             const move = async (args) => await this.callTool('record_move_batch', { tableName: 'tt_content', ...args });
 
             await move({ uids: `${d},${b},${c}`, targetPid: pid });
@@ -1120,6 +1142,24 @@ class IntegrationTestRunner {
             await this.testBatchMoveOrder('live record in workspace', livePage,
                 async () => await this.callTool('workspace_switch', { workspaceId: workspace.uid }));
 
+            await this.callTool('pages_update', { uid: livePage, fields: JSON.stringify({ slug: '/only-in-this-workspace' }) });
+            const draft = (await this.callTool('pages_resolve_url', { url: '/only-in-this-workspace' })).pages;
+            const { uid: newPage } = await this.callTool('pages_create', {
+                pid: livePage, fields: JSON.stringify({ title: 'WS Draft', slug: '/draft-of-this-workspace', doktype: 1 }),
+            });
+            const found = (await this.callTool('pages_resolve_url', { url: 'http://localhost/draft-of-this-workspace' })).pages;
+            this.check('pages_resolve_url: a page created in the workspace is found',
+                found.length === 1 && found[0].uid === newPage, `got ${JSON.stringify(found)}, created ${newPage}`);
+            await this.callTool('workspace_switch', { workspaceId: 0 });
+            const live = (await this.callTool('pages_resolve_url', { url: '/only-in-this-workspace' })).pages;
+            this.check('pages_resolve_url: a slug changed in a workspace is found only there',
+                draft.length === 1 && draft[0].uid === livePage && live.length === 0, `got ${JSON.stringify(draft)} / ${JSON.stringify(live)}`);
+
+            await this.callTool('workspace_switch', { workspaceId: 0 });
+            const movedRoot = await createPage('WS Moved Records');
+            pages.push(movedRoot);
+            await this.testWorkspaceMovedRecords(workspace.uid, movedRoot, createPage, createContent);
+
             // Core keeps a translated page at its default-language page, so the next page must not follow it.
             await this.callTool('workspace_switch', { workspaceId: 0 });
             const [from, to] = [await createPage('WS Move From'), await createPage('WS Move To')];
@@ -1167,6 +1207,8 @@ class IntegrationTestRunner {
                 `preview ${versionPreview}, delete ${versionDelete}, state ${(await states('tt_content'))[movedByVersion]}`);
 
             await this.callTool('content_update', { uid: edited, fields: JSON.stringify({ header: 'edited in ws' }) });
+            // The edits have to work on the text of the version, not on the live one.
+            await this.testTextEdits('content', edited, 'header');
             await this.callTool('content_delete', { uid: edited });
             this.check('workspace delete: an edited record is deleted',
                 (await states('tt_content'))[edited] === 'deletePlaceholder', `state is ${(await states('tt_content'))[edited]}`);
@@ -1222,6 +1264,75 @@ class IntegrationTestRunner {
                 await this.callToolSafe('pages_delete', { uid });
             }
         }
+    }
+
+    // The live row of a moved record is still at the old place: no list may show it, nothing may be placed after it.
+    async testWorkspaceMovedRecords(workspaceId, root, createPage, createContent) {
+        const expect = (label, actual, expected) => this.check(`workspace moves: ${label}`,
+            JSON.stringify(actual) === JSON.stringify(expected), `expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
+        const [from, to] = [await createPage('from', root), await createPage('to', root)];
+        const child = await createPage('child', from);
+        const [x, y, z] = [await createContent(from, 'x'), await createContent(from, 'y'), await createContent(from, 'z moved')];
+
+        const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+        await this.callToolSafe('file_upload', { fileName: 'ws-moved.png', base64Content: png, directoryPath: '/' });
+        const { uid: fileUid } = await this.callTool('file_get_info', { fileIdentifier: '/ws-moved.png' });
+        await this.callTool('file_reference_add', { table: 'tt_content', uid: z, fieldName: 'image', fileUids: String(fileUid) });
+
+        await this.callTool('workspace_switch', { workspaceId });
+        const uids = async (pid) => (await this.callTool('content_list', { pid })).records.map(r => r.uid);
+
+        await this.callTool('content_move', { uid: z, targetPid: to });
+        expect('a record is gone from its old page', await uids(from), [x, y]);
+        expect('a record is on its new page under its live uid', await uids(to), [z]);
+        expect('content_search finds it once',
+            (await this.callTool('content_search', { search: 'z moved', pageId: to })).records.map(r => r.uid), [z]);
+        const byUid = async (uid) => (await this.callTool('record_search', {
+            tableName: 'tt_content', search: JSON.stringify({ uid }),
+        })).records.map(r => r.uid);
+        expect('record_search by uid finds it', await byUid([x, z]), [x, z]);
+        expect('record_search by uid can exclude it', await byUid({ in: `${x},${y}` }), [x, y]);
+        const byUidOrder = async (orderBy) => (await this.callTool('record_search', {
+            tableName: 'tt_content', search: JSON.stringify({ uid: [x, y, z, probe] }), orderBy,
+        })).records.map(r => r.uid);
+        const probe = await createContent(to, 'created after the move');
+        expect('orderBy uid sorts it by its live uid', await byUidOrder('uid'), [x, y, z, probe]);
+        await this.callTool('content_delete', { uid: probe });
+        expect('record_count by uid', (await this.callTool('record_count', {
+            tableName: 'tt_content', search: JSON.stringify({ uid: { eq: String(z) } }),
+        })).count, 1);
+        expect('record_count on the old page', (await this.callTool('record_count', { tableName: 'tt_content', pid: from })).count, 2);
+        expect('record_count on the new page', (await this.callTool('record_count', { tableName: 'tt_content', pid: to })).count, 1);
+        expect('its file reference is listed once',
+            (await this.callTool('file_reference_list', { table: 'tt_content', uid: z, fieldName: 'image' })).references.length, 1);
+
+        const added = await createContent(from, 'added');
+        expect('a new record stays on the page whose last record was moved away', await uids(from), [x, y, added]);
+
+        await this.callTool('content_move', { uid: y, targetPid: from });
+        const last = await createContent(from, 'last');
+        expect('a record moved on the same page is listed once', await uids(from), [y, x, added, last]);
+
+        await this.callTool('pages_move', { uid: from, targetPid: to });
+        const shape = (nodes) => nodes.map(n => [n.uid, shape(n.children)]);
+        const tree = await this.callTool('pages_tree', { pid: root, depth: 4 });
+        expect('pages_tree shows a moved page once, with its subpages', shape(Object.values(tree).find(Array.isArray)), [[to, [[from, [[child, []]]]]]]);
+
+        // An edited page whose live record is moved afterwards: the version keeps the old pid.
+        await this.callTool('workspace_switch', { workspaceId: 0 });
+        const [oldParent, newParent] = [await createPage('old parent', root), await createPage('new parent', root)];
+        const edited = await createPage('edited', oldParent);
+        const sibling = await createPage('sibling', oldParent);
+        await this.callTool('workspace_switch', { workspaceId });
+        await this.callTool('pages_update', { uid: edited, fields: JSON.stringify({ title: 'edited in ws' }) });
+        await this.callTool('workspace_switch', { workspaceId: 0 });
+        await this.callTool('pages_move', { uid: edited, targetPid: newParent });
+        await this.callTool('workspace_switch', { workspaceId });
+        const treeOf = async (pid) => shape(Object.values(await this.callTool('pages_tree', { pid, depth: 2 })).find(Array.isArray));
+        expect('pages_tree shows an edited page where its live record was moved', await treeOf(newParent), [[edited, []]]);
+        expect('and no longer on the old page', await treeOf(oldParent), [[sibling, []]]);
+
+        await this.callToolSafe('file_delete', { fileIdentifier: '/ws-moved.png' });
     }
 
     // The translation list of the get tools has to show what the current workspace shows.
@@ -1607,6 +1718,21 @@ class IntegrationTestRunner {
             const listedTeam = listed?.records?.find(r => r.uid === teamUid);
             this.check('mm_team_list: selected MM field comes back as a UID list',
                 isSameList(listedTeam?.groups, [gA, gB]), `got ${JSON.stringify(listedTeam)}`);
+            // Relations of a list are read together: each team has to get its own, in its own order.
+            const other = await this.callToolSafe('mm_team_create', {
+                pid, fields: JSON.stringify({ title: 'MM Team 2', groups: [gB, gA], partners: [teamUid] }),
+            });
+            const none = await this.callToolSafe('mm_team_create', { pid, fields: JSON.stringify({ title: 'MM Team 3' }) });
+            const several = (await this.callToolSafe('mm_team_list', { pid, selectFields: 'title,groups,partners' }))?.records ?? [];
+            const relationsOf = uid => JSON.stringify(several.filter(r => r.uid === uid).map(r => [r.groups, r.partners]));
+            this.check('mm_team_list: every team of a list gets its own relations',
+                relationsOf(teamUid) === JSON.stringify([[[gA, gB], []]])
+                    && relationsOf(other?.uid) === JSON.stringify([[[gB, gA], [teamUid]]])
+                    && relationsOf(none?.uid) === JSON.stringify([[[], []]]),
+                `got ${JSON.stringify(several)}`);
+            for (const uid of [other?.uid, none?.uid].filter(Boolean)) {
+                await this.callToolSafe('mm_team_delete', { uid });
+            }
             const listedDefault = await this.callToolSafe('mm_team_list', { pid });
             const defaultTeam = listedDefault?.records?.find(r => r.uid === teamUid);
             this.check('mm_team_list: default fields do not include the MM field',
@@ -1709,6 +1835,7 @@ class IntegrationTestRunner {
             }
 
             await this.testFlexFormObject(teamUid);
+            await this.testTextEdits('mm_team', teamUid, 'title');
             await this.testInlineChildren(teamUid, pid);
 
             await this.testTool('mm_team_delete', { uid: teamUid });
@@ -1716,6 +1843,35 @@ class IntegrationTestRunner {
 
         await this.testTool('mm_group_delete', { uid: gA });
         await this.callToolSafe('mm_group_delete', { uid: gB });
+    }
+
+    /** TMS-63: a text field takes a list of search-and-replace edits; a refused list changes nothing. */
+    async testTextEdits(prefix, uid, field) {
+        const update = async (value) => {
+            try {
+                await this.callTool(`${prefix}_update`, { uid, fields: JSON.stringify({ [field]: value }) });
+                return null;
+            } catch (e) {
+                return e.message;
+            }
+        };
+        const read = async () => (await this.callTool(`${prefix}_get`, { uid }))[field];
+
+        await update('Helo big big world');
+        const applied = await update([
+            { search: 'Helo', replace: 'Hello' },
+            { search: 'big', replace: 'small', replaceAll: true },
+            { search: 'Hello small', replace: 'Hello žluť' },
+        ]);
+        this.check(`${prefix}_update: text edits run in order`,
+            applied === null && await read() === 'Hello žluť small world', `got ${applied} / ${await read()}`);
+
+        const noMatch = await update([{ search: 'Hello', replace: 'Bye' }, { search: 'missing', replace: 'x' }]);
+        const ambiguous = await update([{ search: 'l', replace: 'x' }]);
+        this.check(`${prefix}_update: refused text edits name the field and change nothing`,
+            noMatch?.includes(`"${field}"`) && noMatch.includes('edit 2') && ambiguous?.includes('more than once')
+                && await read() === 'Hello žluť small world',
+            `got "${noMatch}" / "${ambiguous}" / ${await read()}`);
     }
 
     /**
@@ -1893,6 +2049,30 @@ class IntegrationTestRunner {
             this.check(`${name} answers alike for a hidden and a missing page`, hidden !== null && hidden === missing, `hidden: ${hidden} / missing: ${missing}`);
         }
 
+        section('Editor: page from a URL');
+        const resolve = async url => (await this.callTool('pages_resolve_url', { url })).pages;
+        const mounted = await resolve('http://localhost/editor-visible');
+        this.check('pages_resolve_url finds a mounted page', mounted.length === 1 && mounted[0].uid === 80 && mounted[0].languageId === 0,
+            `got ${JSON.stringify(mounted)}`);
+        for (const [name, url] of [
+            ['a path', '/editor-visible'], ['a domain without scheme', 'localhost/editor-visible'], ['a trailing slash, query and fragment', 'http://localhost/editor-visible/?a=b#c5'],
+            ['https', 'https://localhost/editor-visible'], ['?id=', 'http://localhost/?id=80'], ['index.php?id=', 'http://localhost/index.php?id=80'],
+        ]) {
+            const pages = await resolve(url);
+            this.check(`pages_resolve_url with ${name}`, pages.length === 1 && pages[0].uid === 80, `got ${JSON.stringify(pages)}`);
+        }
+        const item = await resolve('http://localhost/editor-visible/item/42');
+        this.check('pages_resolve_url returns the route arguments', item[0]?.uid === 80 && item[0]?.routeArguments?.mcp_item === '42',
+            `got ${JSON.stringify(item)}`);
+        for (const [name, url] of [
+            ['an unknown path', 'http://localhost/no-such-page'], ['an unknown domain', 'https://unknown.example/editor-visible'],
+            ['an unreadable page', 'http://localhost/?id=93'], ['a page outside the mounts', 'http://localhost/?id=91'],
+            ['the slug of an unreadable page', 'http://localhost/no-editor-access'],
+        ]) {
+            const pages = await resolve(url).catch(e => e.message);
+            this.check(`pages_resolve_url finds nothing for ${name}`, Array.isArray(pages) && pages.length === 0, `got ${JSON.stringify(pages)}`);
+        }
+
         section('Editor: filemount containment');
 
         // Regression guard for issue #8. Core attaches filemounts through StoragePermissionsAspect,
@@ -2039,11 +2219,39 @@ class IntegrationTestRunner {
         const change = async () => (await this.callTool('workspace_changes_list', { table: 'pages' }))
             .tables?.pages?.find(c => c.liveUid === 81);
 
+        // The pages an editor can reach used to be cached for the whole process, so a new one stayed out.
+        await this.callTool('pages_list', { pid: 80 });
+        const created = await this.callToolSafe('pages_create', { pid: 80, fields: JSON.stringify({ title: 'Created by the editor' }) });
+        const own = created?.uid ? await this.callToolSafe('pages_get', { uid: created.uid }) : null;
+        const ownListed = await this.callToolSafe('pages_list', { pid: 80 });
+        this.check('a page the editor creates is readable right away',
+            own?.title === 'Created by the editor' && ownListed?.records?.some(r => r.uid === created.uid) === true,
+            `created ${JSON.stringify(created)}, got ${JSON.stringify(own)?.slice(0, 200)}`);
+        await this.callToolSafe('pages_delete', { uid: created?.uid });
+
+        const mine = await this.callTool('workspace_list', {}).catch(e => e.message);
+        this.check('workspace_list shows a member only their own workspaces',
+            Array.isArray(mine) && mine.some(w => w.uid === 1 && w.access === 'member') && !mine.some(w => w.uid === 2), `got ${JSON.stringify(mine)}`);
+        const workspace = await this.callTool('workspace_get', { workspaceId: 1 }).catch(e => e.message);
+        this.check('workspace_get gives a member the stages, but not the people',
+            workspace?.stages?.map(s => s.uid).join(',') === '0,1,-10' && !('members' in workspace) && !('adminusers' in workspace),
+            `got ${JSON.stringify(workspace)}`);
+        const [foreign, none] = [2, 999999].map(id => this.callTool('workspace_get', { workspaceId: id }).then(r => JSON.stringify(r), e => e.message));
+        this.check('workspace_get answers alike for a foreign and a missing workspace',
+            await foreign === await none && (await foreign).includes('not accessible'), `foreign: ${await foreign} / missing: ${await none}`);
+
         await this.callTool('workspace_switch', { workspaceId: 1 });
         try {
+            // Fills the per-process list of the editor's pages, which cannot know the version made by the move.
+            await this.callTool('pages_list', { pid: 1 });
             await this.callTool('pages_move', { uid: 81, afterUid: 80 });
             await this.callTool('pages_update', { uid: 81, fields: JSON.stringify({ title: 'Edited after the move' }) });
             this.check('fixture: the page is moved in the workspace', (await change())?.state === 'movePointer', `got ${JSON.stringify(await change())}`);
+
+            const { pid } = await this.callTool('pages_get', { uid: 81 });
+            const listed = (await this.callTool('pages_list', { pid })).records.filter(r => r.title === 'Edited after the move' || r.uid === 81);
+            this.check('pages_list shows a moved page once to an editor', listed.length === 1 && listed[0].uid === 81,
+                `got ${JSON.stringify(listed.map(r => [r.uid, r.title]))}`);
 
             const error = await refusal(81);
             this.check('pages_delete without delete permission is refused', error !== null, 'the page was deleted');
@@ -2051,7 +2259,9 @@ class IntegrationTestRunner {
                 && (await this.callTool('pages_get', { uid: 81 })).title === 'Edited after the move',
             `state ${(await change())?.state}, title ${(await this.callToolSafe('pages_get', { uid: 81 }))?.title}, error ${error}`);
 
+            await this.checkStagesOfAMember(await change());
             await this.checkChangesOutsideTheWebmount();
+            await this.checkRecordMovedIntoTheWebmount();
 
             const [hidden, missing] = [await refusal(91), await refusal(999999)];
             this.check('pages_delete answers alike for a hidden and a missing page', hidden !== null && hidden === missing, `hidden: ${hidden} / missing: ${missing}`);
@@ -2064,7 +2274,62 @@ class IntegrationTestRunner {
         }
     }
 
+    /** TMS-92: a member sends their version to the next stage, but neither skips one nor takes it out of a foreign stage. */
+    async checkStagesOfAMember(version) {
+        const stage = async () => (await this.callTool('workspace_changes_list', { table: 'pages' }))
+            .tables?.pages?.find(c => c.uid === version.uid)?.stage;
+        const send = async (to) => {
+            try {
+                await this.callTool('workspace_stage_set', { table: 'pages', workspaceVersionUid: version.uid, stage: to });
+                return null;
+            } catch (e) {
+                return e.message;
+            }
+        };
+
+        const skipped = await send(-10);
+        this.check('a member cannot skip a stage', skipped?.includes('0 (editing), 1 (Review), -10 (ready to publish)') && await stage() === 0,
+            `got ${skipped}, stage ${await stage()}`);
+        const next = await send(1);
+        this.check('a member sends a version to the next stage', next === null && await stage() === 1, `got ${next}, stage ${await stage()}`);
+        const back = await send(0);
+        this.check('a member cannot move a version out of a stage of others', back !== null && await stage() === 1, `got ${back}, stage ${await stage()}`);
+    }
+
     /** An admin changes page 91, outside the editor's webmount, in the same workspace; the editor must not learn of it. */
+    // The live row stays on a page the editor may not read; the lists name the record by its live uid.
+    async checkRecordMovedIntoTheWebmount() {
+        const admin = new IntegrationTestRunner('admin');
+        await admin.connect();
+        let uid = null;
+        try {
+            await admin.callTool('workspace_switch', { workspaceId: 0 });
+            uid = (await admin.callTool('content_create', { pid: 91, fields: JSON.stringify({ header: 'Moved into the mount', CType: 'text' }) })).uid;
+            const { uid: translation } = await admin.callTool('record_translate', { table: 'tt_content', uid, targetLanguageId: 1 });
+            await admin.callTool('workspace_switch', { workspaceId: 1 });
+            const before = await this.callTool('content_get', { uid });
+            this.check('content_get does not find a record outside the webmount', before.found === false, `got ${JSON.stringify(before).slice(0, 200)}`);
+            await admin.callTool('content_move', { uid, targetPid: 80 });
+
+            const listed = (await this.callTool('content_list', { pid: 80 })).records.filter(r => r.header === 'Moved into the mount' && r.sys_language_uid !== 1);
+            this.check('content_list shows a record moved into the webmount', listed.length === 1 && listed[0].uid === uid, `got ${JSON.stringify(listed)}`);
+            const record = await this.callTool('content_get', { uid });
+            this.check('content_get lists its translation under the live uid', record.translations?.length === 1 && record.translations[0].uid === translation,
+                `expected ${translation}, got ${JSON.stringify(record.translations)}`);
+            this.check('content_get finds it under the listed uid', record.uid === uid && record.pid === 80, `got ${JSON.stringify(record).slice(0, 200)}`);
+            const preview = await this.callToolSafe('record_delete_batch', { tableName: 'tt_content', uids: String(uid), dryRun: true });
+            this.check('batch tools find it under the listed uid', preview?.uids?.[0] === uid, `got ${JSON.stringify(preview)}`);
+        } finally {
+            const changes = await admin.callToolSafe('workspace_changes_list', { table: 'tt_content', limit: 500 });
+            for (const change of (changes?.tables?.tt_content ?? []).filter(c => c.liveUid === uid)) {
+                await admin.callToolSafe('workspace_discard', { table: 'tt_content', workspaceVersionUid: change.uid });
+            }
+            await admin.callToolSafe('workspace_switch', { workspaceId: 0 });
+            await admin.callToolSafe('content_delete', { uid });
+            await admin.disconnect();
+        }
+    }
+
     async checkChangesOutsideTheWebmount() {
         const admin = new IntegrationTestRunner('admin');
         await admin.connect();

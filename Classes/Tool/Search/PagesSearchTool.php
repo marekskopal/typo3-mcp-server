@@ -24,6 +24,7 @@ readonly class PagesSearchTool
             . ' (e.g. {"doktype":{"op":"eq","value":"1"}, "title":"Home"}).'
             . ' Supports operators: eq, neq, like, gt, gte, lt, lte, in, null, notNull.'
             . ' Use orderBy and orderDirection for sorting.'
+            . ' Pass includeTotal=false to get "hasMore" instead of "total", which is faster when many records match.'
             . ' In a non-live workspace, results are workspace-overlaid: the response carries "hasMore"'
             . ' instead of "total" (a SQL COUNT cannot be overlaid) — page with offset until hasMore is false.',
         annotations: new ToolAnnotations(readOnlyHint: true, openWorldHint: false),
@@ -35,6 +36,7 @@ readonly class PagesSearchTool
         int $pid = -1,
         string $orderBy = '',
         string $orderDirection = 'ASC',
+        bool $includeTotal = true,
     ): RecordListResult {
         $readFields = $this->tcaSchemaService->getReadFields('pages');
         $allowedFields = array_merge(['uid', 'pid'], $readFields);
@@ -61,6 +63,7 @@ readonly class PagesSearchTool
                 $pid >= 0 ? $pid : null,
                 $resolvedOrderBy,
                 $orderDirection,
+                $includeTotal,
             ),
         );
     }

@@ -36,55 +36,71 @@ final class PageTreeToolTest extends TestCase
         unset($GLOBALS['TCA']['pages']);
     }
 
-    public function testExecuteReturnsNestedTree(): void
+    public function testExecuteLoadsTheTreeLevelByLevel(): void
     {
-        $recordService = $this->createMock(RecordService::class);
+        $requested = [];
+        $tool = new PageTreeTool($this->createRecordService([
+            0 => [1, 2],
+            1 => [3],
+            2 => [4, 5],
+            3 => [6],
+        ], $requested), new TcaSchemaService());
 
-        $recordService->expects(self::exactly(3))
-            ->method('findByPid')
-            ->willReturnCallback(static function (string $table, int $pid): array {
-                return match ($pid) {
-                    0 => ['records' => [['uid' => 1, 'pid' => 0, 'title' => 'Root']], 'total' => 1],
-                    1 => ['records' => [['uid' => 2, 'pid' => 1, 'title' => 'Child']], 'total' => 1],
-                    2 => ['records' => [], 'total' => 0],
-                    default => ['records' => [], 'total' => 0],
-                };
-            });
-
-        $tool = new PageTreeTool($recordService, new TcaSchemaService());
         $result = JsonResult::of($tool->execute(0, 3));
 
-        self::assertSame(2, $result['totalNodes']);
-        self::assertSame('Root', $result['tree'][0]['title']);
-        self::assertSame('Child', $result['tree'][0]['children'][0]['title']);
-        self::assertSame([], $result['tree'][0]['children'][0]['children']);
+        self::assertSame(6, $result['totalNodes']);
+        self::assertSame(['1' => ['3' => ['6' => []]], '2' => ['4' => [], '5' => []]], $this->shape($result['tree']));
+        self::assertSame([[0], [1, 2], [3, 4, 5]], $requested);
     }
 
     public function testExecuteRespectsDepthLimit(): void
     {
-        $recordService = $this->createMock(RecordService::class);
+        $requested = [];
+        $tool = new PageTreeTool($this->createRecordService([0 => [1], 1 => [2]], $requested), new TcaSchemaService());
 
-        // With depth=1, only root level pages are fetched (no recursion into children)
-        $recordService->expects(self::once())
-            ->method('findByPid')
-            ->with('pages', 0, 500, 0, self::anything())
-            ->willReturn(['records' => [['uid' => 1, 'pid' => 0, 'title' => 'Root']], 'total' => 1]);
-
-        $tool = new PageTreeTool($recordService, new TcaSchemaService());
         $result = JsonResult::of($tool->execute(0, 1));
 
         self::assertSame(1, $result['totalNodes']);
         self::assertSame([], $result['tree'][0]['children']);
+        self::assertSame([[0]], $requested);
+    }
+
+    /** The cap counts the pages in tree order, so a deep first branch wins over later siblings. */
+    public function testExecuteCapsTheNodesInTreeOrder(): void
+    {
+        $requested = [];
+        $tool = new PageTreeTool($this->createRecordService([
+            0 => [1, 2, 3],
+            1 => range(1000, 1497),
+            2 => [5000],
+        ], $requested), new TcaSchemaService());
+
+        $result = JsonResult::of($tool->execute(0, 3));
+
+        self::assertSame(500, $result['totalNodes']);
+        self::assertCount(2, $result['tree']);
+        self::assertCount(498, $result['tree'][0]['children']);
+        self::assertSame([], $result['tree'][1]['children']);
+        // Page 2 is the last one that fits, so neither its subpages nor page 3 are looked at again.
+        self::assertSame([[0], [1, 2, 3], range(1000, 1497)], $requested);
+    }
+
+    public function testExecuteEndsOnALoopInTheTree(): void
+    {
+        $requested = [];
+        $tool = new PageTreeTool($this->createRecordService([1 => [2], 2 => [1]], $requested), new TcaSchemaService());
+
+        $result = JsonResult::of($tool->execute(1, 4));
+
+        self::assertSame(['2' => ['1' => ['2' => ['1' => []]]]], $this->shape($result['tree']));
+        self::assertSame([[1], [2]], $requested);
     }
 
     public function testExecuteReturnsEmptyTreeForEmptyPage(): void
     {
-        $recordService = $this->createMock(RecordService::class);
-        $recordService->expects(self::once())
-            ->method('findByPid')
-            ->willReturn(['records' => [], 'total' => 0]);
+        $requested = [];
+        $tool = new PageTreeTool($this->createRecordService([], $requested), new TcaSchemaService());
 
-        $tool = new PageTreeTool($recordService, new TcaSchemaService());
         $result = JsonResult::of($tool->execute(999));
 
         self::assertSame([], $result['tree']);
@@ -95,7 +111,7 @@ final class PageTreeToolTest extends TestCase
     {
         $recordService = $this->createMock(RecordService::class);
         $recordService->expects(self::once())
-            ->method('findByPid')
+            ->method('findByPids')
             ->willThrowException(new \RuntimeException('Database error'));
 
         $tool = new PageTreeTool($recordService, new TcaSchemaService());
@@ -109,8 +125,7 @@ final class PageTreeToolTest extends TestCase
     public function testExecuteClampsDepthToMaximum(): void
     {
         $recordService = $this->createStub(RecordService::class);
-        $recordService->method('findByPid')
-            ->willReturn(['records' => [], 'total' => 0]);
+        $recordService->method('findByPids')->willReturn([]);
 
         $tool = new PageTreeTool($recordService, new TcaSchemaService());
 
@@ -118,5 +133,46 @@ final class PageTreeToolTest extends TestCase
         $result = JsonResult::of($tool->execute(0, 99));
 
         self::assertSame([], $result['tree']);
+    }
+
+    /**
+     * @param array<int, list<int>> $children page uids by the page they are on
+     * @param list<list<int>> $requested receives the pages of each query
+     */
+    private function createRecordService(array $children, array &$requested): RecordService
+    {
+        $recordService = $this->createStub(RecordService::class);
+        $recordService->method('findByPids')->willReturnCallback(
+            static function (string $table, array $pids, int $limit) use ($children, &$requested): array {
+                $requested[] = $pids;
+                $pages = [];
+                foreach ($pids as $pid) {
+                    foreach ($children[$pid] ?? [] as $uid) {
+                        if ($limit-- > 0) {
+                            // A version keeps its pid when the live page is moved, so it can be another one.
+                            $pages[$pid][] = ['uid' => $uid, 'pid' => 77, 'title' => 'Page ' . $uid];
+                        }
+                    }
+                }
+
+                return $pages;
+            },
+        );
+
+        return $recordService;
+    }
+
+    /**
+     * @param array<mixed> $tree
+     * @return array<string, mixed>
+     */
+    private function shape(array $tree): array
+    {
+        $shape = [];
+        foreach ($tree as $page) {
+            $shape[(string) $page['uid']] = $this->shape($page['children']);
+        }
+
+        return $shape;
     }
 }
