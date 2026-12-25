@@ -1280,6 +1280,20 @@ class IntegrationTestRunner {
         const tree = await this.callTool('pages_tree', { pid: root, depth: 4 });
         expect('pages_tree shows a moved page once, with its subpages', shape(Object.values(tree).find(Array.isArray)), [[to, [[from, [[child, []]]]]]]);
 
+        // An edited page whose live record is moved afterwards: the version keeps the old pid.
+        await this.callTool('workspace_switch', { workspaceId: 0 });
+        const [oldParent, newParent] = [await createPage('old parent', root), await createPage('new parent', root)];
+        const edited = await createPage('edited', oldParent);
+        const sibling = await createPage('sibling', oldParent);
+        await this.callTool('workspace_switch', { workspaceId });
+        await this.callTool('pages_update', { uid: edited, fields: JSON.stringify({ title: 'edited in ws' }) });
+        await this.callTool('workspace_switch', { workspaceId: 0 });
+        await this.callTool('pages_move', { uid: edited, targetPid: newParent });
+        await this.callTool('workspace_switch', { workspaceId });
+        const treeOf = async (pid) => shape(Object.values(await this.callTool('pages_tree', { pid, depth: 2 })).find(Array.isArray));
+        expect('pages_tree shows an edited page where its live record was moved', await treeOf(newParent), [[edited, []]]);
+        expect('and no longer on the old page', await treeOf(oldParent), [[sibling, []]]);
+
         await this.callToolSafe('file_delete', { fileIdentifier: '/ws-moved.png' });
     }
 
