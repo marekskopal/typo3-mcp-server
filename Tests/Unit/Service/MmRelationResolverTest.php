@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace MarekSkopal\MsMcpServer\Tests\Unit\Service;
 
+use MarekSkopal\MsMcpServer\Service\ListRelationHandler;
 use MarekSkopal\MsMcpServer\Service\MmRelationResolver;
 use MarekSkopal\MsMcpServer\Service\TcaSchemaService;
 use MarekSkopal\MsMcpServer\Service\WorkspaceContextService;
@@ -96,21 +97,44 @@ final class MmRelationResolverTest extends TestCase
         self::assertSame(['uid' => 5, 'title' => 'Team', 'groups' => [21, 20]], $row);
     }
 
-    public function testResolveManyResolvesEveryRow(): void
+    /** A list reads each field once for all rows, under the version's uid where a row has one. */
+    public function testResolveManyReadsAFieldOfAllRowsTogether(): void
     {
-        foreach ([[['table' => 'tx_test_group', 'id' => 20]], []] as $items) {
-            $relationHandler = $this->createStub(RelationHandler::class);
-            $relationHandler->itemArray = $items;
-            GeneralUtility::addInstance(RelationHandler::class, $relationHandler);
-        }
+        $listHandler = $this->createMock(ListRelationHandler::class);
+        $listHandler->expects(self::once())->method('setWorkspaceId')->with(0);
+        $listHandler->expects(self::once())
+            ->method('readMany')
+            ->with('tx_test_group', 'tx_test_team_group_mm', [1, 12], 'tx_test_team', self::GROUPS_CONFIG)
+            ->willReturn([1 => [['id' => 21, 'table' => 'tx_test_group'], ['id' => 20, 'table' => 'tx_test_group']], 12 => []]);
+        GeneralUtility::addInstance(ListRelationHandler::class, $listHandler);
 
         $rows = $this->resolver->resolveMany(
             'tx_test_team',
-            [['uid' => 1, 'groups' => 1], ['uid' => 2, 'groups' => 0]],
+            [['uid' => 1, 'groups' => 2], ['uid' => 2, '_ORIG_uid' => 12, 'groups' => 0], ['uid' => 1, 'groups' => 2]],
             ['uid', 'groups'],
         );
 
-        self::assertSame([['uid' => 1, 'groups' => [20]], ['uid' => 2, 'groups' => []]], $rows);
+        self::assertSame(
+            [['uid' => 1, 'groups' => [21, 20]], ['uid' => 2, '_ORIG_uid' => 12, 'groups' => []], ['uid' => 1, 'groups' => [21, 20]]],
+            $rows,
+        );
+    }
+
+    public function testResolveManyAsksCoreForARecordTheListReadLeftUndecided(): void
+    {
+        $listHandler = $this->createStub(ListRelationHandler::class);
+        $listHandler->method('readMany')->willReturn([1 => [['id' => 3, 'table' => 'pages']], 2 => null]);
+        GeneralUtility::addInstance(ListRelationHandler::class, $listHandler);
+        $relationHandler = $this->createMock(RelationHandler::class);
+        $relationHandler->expects(self::once())
+            ->method('start')
+            ->with('', 'tt_content,pages', 'tx_test_team_related_mm', 2, 'tx_test_team', self::anything());
+        $relationHandler->itemArray = [['table' => 'tt_content', 'id' => 12]];
+        GeneralUtility::addInstance(RelationHandler::class, $relationHandler);
+
+        $rows = $this->resolver->resolveMany('tx_test_team', [['uid' => 1, 'related' => 1], ['uid' => 2, 'related' => 1]], ['uid', 'related']);
+
+        self::assertSame([['uid' => 1, 'related' => ['pages_3']], ['uid' => 2, 'related' => ['tt_content_12']]], $rows);
     }
 
     /**

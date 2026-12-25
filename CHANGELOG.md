@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Reads by a non-admin are much faster on large sites. The database now walks the user's page tree itself, instead of receiving the UID of every page the user can reach with every query. On a tree of 30,000 pages an editor's `content_get` went from about 850 ms to 50 ms.
 - `pages_tree` loads the tree with one query per level instead of two per page. A tree of 500 pages took an editor on a site with 30,000 pages up to 12 s and now takes about 0.5 s or less in the live workspace.
 - Lists, searches, counts and `pages_tree` are faster in a workspace. The versions of all records are looked up together instead of one by one: a `record_count` over 10,000 records went from 9 s to about 0.1 s.
+- Lists and searches that select many-to-many fields read each field with one query for all records instead of one per record. A list of 500 records with two such fields went from about 300 ms to 25 ms.
 
 ### Fixed
 - Over stdio, a page created by a non-admin can be read right away. It stayed invisible to them until the server was restarted.

@@ -18,7 +18,7 @@ use TYPO3\CMS\Core\Utility\MathUtility;
  * backend, rather than through hand-written SQL that would drift from core.
  *
  * Only fields that were actually selected are resolved: a list call that does not name an MM
- * field stays a single query. Resolving a page of rows costs one MM query per row per field.
+ * field stays a single query. For a list, {@see ListRelationHandler} reads a field of all rows at once.
  */
 readonly class MmRelationResolver
 {
@@ -75,7 +75,20 @@ readonly class MmRelationResolver
             return $rows;
         }
 
-        return array_map(fn(array $row): array => $this->resolveRow($table, $row, $mmFields), $rows);
+        if (count($rows) < 2) {
+            return array_map(fn(array $row): array => $this->resolveRow($table, $row, $mmFields), $rows);
+        }
+
+        $uids = array_map(fn(array $row): int => $this->requireRelationUid($table, $row, $mmFields), $rows);
+        foreach ($mmFields as $fieldName => $config) {
+            $relations = $this->readRelations($table, array_values(array_unique($uids)), $config);
+            foreach ($rows as $index => $row) {
+                $row[$fieldName] = $relations[$uids[$index]] ?? [];
+                $rows[$index] = $row;
+            }
+        }
+
+        return $rows;
     }
 
     /**
@@ -84,6 +97,20 @@ readonly class MmRelationResolver
      * @return array<string, mixed>
      */
     private function resolveRow(string $table, array $row, array $mmFields): array
+    {
+        $uid = $this->requireRelationUid($table, $row, $mmFields);
+        foreach ($mmFields as $fieldName => $config) {
+            $row[$fieldName] = $this->readRelation($table, $uid, $config);
+        }
+
+        return $row;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     * @param array<string, array<mixed>> $mmFields
+     */
+    private function requireRelationUid(string $table, array $row, array $mmFields): int
     {
         $uid = $this->relationUid($row);
         if ($uid === null) {
@@ -99,11 +126,7 @@ readonly class MmRelationResolver
             );
         }
 
-        foreach ($mmFields as $fieldName => $config) {
-            $row[$fieldName] = $this->readRelation($table, $uid, $config);
-        }
-
-        return $row;
+        return $uid;
     }
 
     /**
@@ -126,38 +149,71 @@ readonly class MmRelationResolver
     }
 
     /**
-     * Related UIDs in MM sorting order. A group field allowed several tables returns `table_uid`
-     * strings, since a bare integer would be ambiguous there; everything else returns integers.
+     * The related UIDs of several records, read together where {@see ListRelationHandler} can.
      *
+     * @param list<int> $uids
+     * @param array<mixed> $config
+     * @return array<int, list<int|string>>
+     */
+    private function readRelations(string $table, array $uids, array $config): array
+    {
+        $allowedTables = $this->allowedTables($config);
+        $mmTable = $this->mmTable($config);
+        if ($allowedTables === '' || $mmTable === '') {
+            return [];
+        }
+
+        $relationHandler = GeneralUtility::makeInstance(ListRelationHandler::class);
+        $relationHandler->setWorkspaceId($this->workspaceId());
+
+        $relations = [];
+        foreach ($relationHandler->readMany($allowedTables, $mmTable, $uids, $table, $config) as $uid => $items) {
+            $relations[$uid] = $items === null
+                ? $this->readRelation($table, $uid, $config)
+                : $this->relatedUids($items, $config, $allowedTables);
+        }
+
+        return $relations;
+    }
+
+    /**
      * @param array<mixed> $config
      * @return list<int|string>
      */
     private function readRelation(string $table, int $uid, array $config): array
     {
-        $type = $config['type'] ?? null;
-        $allowedTables = $type === 'group' ? ($config['allowed'] ?? '') : ($config['foreign_table'] ?? '');
-        if (!is_string($allowedTables) || $allowedTables === '') {
-            return [];
-        }
-
-        $mmTable = $config['MM'] ?? '';
-        if (!is_string($mmTable) || $mmTable === '') {
+        $allowedTables = $this->allowedTables($config);
+        $mmTable = $this->mmTable($config);
+        if ($allowedTables === '' || $mmTable === '') {
             return [];
         }
 
         $relationHandler = GeneralUtility::makeInstance(RelationHandler::class);
-        $relationHandler->setWorkspaceId($this->workspaceContext->isLive() ? 0 : $this->workspaceContext->getCurrentWorkspaceId());
+        $relationHandler->setWorkspaceId($this->workspaceId());
         $relationHandler->start('', $allowedTables, $mmTable, $uid, $table, $config);
         // Same post-processing as the backend's TcaGroup/TcaSelectItems: drop relations to records
         // that carry a delete placeholder in the current workspace.
         $relationHandler->processDeletePlaceholder();
 
-        $multiTable = $type === 'group' && $this->allowsSeveralTables($allowedTables);
+        return $this->relatedUids($relationHandler->itemArray, $config, $allowedTables);
+    }
+
+    /**
+     * Related UIDs in MM sorting order. A group field allowed several tables returns `table_uid`
+     * strings, since a bare integer would be ambiguous there; everything else returns integers.
+     *
+     * @param array<mixed> $items
+     * @param array<mixed> $config
+     * @return list<int|string>
+     */
+    private function relatedUids(array $items, array $config, string $allowedTables): array
+    {
+        $multiTable = ($config['type'] ?? null) === 'group' && $this->allowsSeveralTables($allowedTables);
 
         $uids = [];
-        foreach ($relationHandler->itemArray as $item) {
-            $id = $item['id'] ?? null;
-            if ((!is_int($id) && !is_string($id)) || !MathUtility::canBeInterpretedAsInteger($id)) {
+        foreach ($items as $item) {
+            $id = is_array($item) ? ($item['id'] ?? null) : null;
+            if (!is_array($item) || (!is_int($id) && !is_string($id)) || !MathUtility::canBeInterpretedAsInteger($id)) {
                 continue;
             }
 
@@ -166,6 +222,27 @@ readonly class MmRelationResolver
         }
 
         return $uids;
+    }
+
+    /** @param array<mixed> $config */
+    private function allowedTables(array $config): string
+    {
+        $allowedTables = ($config['type'] ?? null) === 'group' ? ($config['allowed'] ?? '') : ($config['foreign_table'] ?? '');
+
+        return is_string($allowedTables) ? $allowedTables : '';
+    }
+
+    /** @param array<mixed> $config */
+    private function mmTable(array $config): string
+    {
+        $mmTable = $config['MM'] ?? '';
+
+        return is_string($mmTable) ? $mmTable : '';
+    }
+
+    private function workspaceId(): int
+    {
+        return $this->workspaceContext->isLive() ? 0 : $this->workspaceContext->getCurrentWorkspaceId();
     }
 
     private function allowsSeveralTables(string $allowed): bool
