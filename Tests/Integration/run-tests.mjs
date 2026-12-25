@@ -1680,6 +1680,21 @@ class IntegrationTestRunner {
             const listedTeam = listed?.records?.find(r => r.uid === teamUid);
             this.check('mm_team_list: selected MM field comes back as a UID list',
                 isSameList(listedTeam?.groups, [gA, gB]), `got ${JSON.stringify(listedTeam)}`);
+            // Relations of a list are read together: each team has to get its own, in its own order.
+            const other = await this.callToolSafe('mm_team_create', {
+                pid, fields: JSON.stringify({ title: 'MM Team 2', groups: [gB, gA], partners: [teamUid] }),
+            });
+            const none = await this.callToolSafe('mm_team_create', { pid, fields: JSON.stringify({ title: 'MM Team 3' }) });
+            const several = (await this.callToolSafe('mm_team_list', { pid, selectFields: 'title,groups,partners' }))?.records ?? [];
+            const relationsOf = uid => JSON.stringify(several.filter(r => r.uid === uid).map(r => [r.groups, r.partners]));
+            this.check('mm_team_list: every team of a list gets its own relations',
+                relationsOf(teamUid) === JSON.stringify([[[gA, gB], []]])
+                    && relationsOf(other?.uid) === JSON.stringify([[[gB, gA], [teamUid]]])
+                    && relationsOf(none?.uid) === JSON.stringify([[[], []]]),
+                `got ${JSON.stringify(several)}`);
+            for (const uid of [other?.uid, none?.uid].filter(Boolean)) {
+                await this.callToolSafe('mm_team_delete', { uid });
+            }
             const listedDefault = await this.callToolSafe('mm_team_list', { pid });
             const defaultTeam = listedDefault?.records?.find(r => r.uid === teamUid);
             this.check('mm_team_list: default fields do not include the MM field',
