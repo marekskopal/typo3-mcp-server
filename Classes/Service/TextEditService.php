@@ -43,15 +43,17 @@ readonly class TextEditService
         }
 
         // An error message tells whether a text occurs in the field, so it has to be readable.
-        $unreadable = array_diff(array_keys($edits), $this->tcaSchemaService->getReadFields($table));
-        if ($unreadable !== []) {
-            throw new ToolCallException(
-                sprintf('Field "%s" cannot be edited by search and replace, because it is not readable.', reset($unreadable)),
-                1766600001,
-            );
+        foreach (array_keys($edits) as $field) {
+            if (!$this->tcaSchemaService->isFieldAccessible($table, $field)) {
+                throw new ToolCallException(
+                    sprintf('Field "%s" cannot be edited by search and replace, because it is not readable.', $field),
+                    1766600001,
+                );
+            }
         }
 
-        $record = $this->recordService->findByUid($table, $uid, ['uid', ...array_keys($edits)]);
+        // Core's overlay of a moved record reads the pid.
+        $record = $this->recordService->findByUid($table, $uid, ['uid', 'pid', ...array_keys($edits)]);
         if ($record === null) {
             throw new ToolCallException(sprintf('Record %s:%d not found, nothing was changed.', $table, $uid), 1766600002);
         }
@@ -91,15 +93,35 @@ readonly class TextEditService
     {
         $edits = [];
         foreach ($fields as $field => $value) {
-            if (
-                is_array($value)
-                && in_array($this->tcaSchemaService->getFieldConfig($table, $field)['type'] ?? null, self::TEXT_TYPES, true)
-            ) {
+            if (!is_array($value)) {
+                continue;
+            }
+
+            $type = $this->tcaSchemaService->getFieldConfig($table, $field)['type'] ?? null;
+            if (in_array($type, self::TEXT_TYPES, true)) {
                 $edits[$field] = $value;
+            } elseif ($type === 'json' && $this->looksLikeEdits($value)) {
+                // DataHandler would store the list of edits in place of the data.
+                throw new ToolCallException(
+                    sprintf('Field "%s" holds JSON, which cannot be edited by search and replace. Pass its whole new value.', $field),
+                    1766600007,
+                );
             }
         }
 
         return $edits;
+    }
+
+    /** @param array<mixed> $value */
+    private function looksLikeEdits(array $value): bool
+    {
+        $edits = array_filter(
+            $value,
+            static fn (mixed $entry): bool => is_array($entry) && isset($entry['search'], $entry['replace'])
+                && array_diff(array_keys($entry), ['search', 'replace', 'replaceAll']) === [],
+        );
+
+        return $value !== [] && array_is_list($value) && count($edits) === count($value);
     }
 
     /** @param array<mixed> $operations */
