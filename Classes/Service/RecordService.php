@@ -103,7 +103,7 @@ readonly class RecordService
     /** Whether pages_get would return the page. False for a missing page too, so callers can answer both alike. */
     public function isPageReadable(int $pageId): bool
     {
-        return $this->permissionService->canSelectTable('pages') && $this->findByUid('pages', $pageId, ['uid']) !== null;
+        return $this->permissionService->canSelectTable('pages') && $this->findByUid('pages', $pageId, ['uid', 'pid']) !== null;
     }
 
     /**

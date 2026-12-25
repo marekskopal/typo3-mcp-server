@@ -19,7 +19,7 @@ final class TextEditServiceTest extends TestCase
     protected function setUp(): void
     {
         $GLOBALS['TCA']['tt_content'] = [
-            'ctrl' => [],
+            'ctrl' => ['descriptionColumn' => 'rowDescription'],
             'columns' => [
                 'header' => ['config' => ['type' => 'input']],
                 'bodytext' => ['config' => ['type' => 'text']],
@@ -27,6 +27,7 @@ final class TextEditServiceTest extends TestCase
                 'groups' => ['config' => ['type' => 'select', 'MM' => 'tx_mm', 'foreign_table' => 'tx_group']],
                 'pi_flexform' => ['config' => ['type' => 'flex']],
                 'data' => ['config' => ['type' => 'json']],
+                'rowDescription' => ['config' => ['type' => 'text']],
             ],
         ];
     }
@@ -109,11 +110,34 @@ final class TextEditServiceTest extends TestCase
             'bodytext' => 'plain',
             'groups' => [1, 2],
             'pi_flexform' => ['sDEF' => ['a' => 'b']],
-            'data' => [['search' => 'a', 'replace' => 'b']],
+            'data' => [['search' => 'a', 'replace' => 'b', 'label' => 'c'], ['x' => 1]],
         ];
 
         self::assertSame($fields, $service->apply('tt_content', 7, $fields));
         $service->refuse('tt_content', $fields);
+    }
+
+    public function testApplyRefusesEditsOfAJsonFieldInsteadOfStoringThem(): void
+    {
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionCode(1766600007);
+
+        $this->createService(['uid' => 7])->apply('tt_content', 7, ['data' => [['search' => 'red', 'replace' => 'blue']]]);
+    }
+
+    /** getReadFields() leaves out system columns, but the TypoScript, redirect and scheduler tools offer the description. */
+    public function testApplyEditsTheDescriptionColumnAndReadsThePidForTheOverlay(): void
+    {
+        $recordService = $this->createMock(RecordService::class);
+        $recordService->expects(self::once())->method('findByUid')
+            ->with('tt_content', 7, ['uid', 'pid', 'rowDescription'])
+            ->willReturn(['uid' => 7, 'pid' => 1, 'rowDescription' => 'old note']);
+
+        self::assertSame(
+            ['rowDescription' => 'new note'],
+            (new TextEditService($recordService, new TcaSchemaService()))
+                ->apply('tt_content', 7, ['rowDescription' => [['search' => 'old', 'replace' => 'new']]]),
+        );
     }
 
     public function testApplyRefusesAMissingRecord(): void
