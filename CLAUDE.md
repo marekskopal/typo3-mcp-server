@@ -74,7 +74,7 @@ vendor/bin/typo3 mcp:server --user=admin
 - `Service/WorkspaceContextService` — Current workspace id, workspace-awareness of a table, the `WorkspaceRestriction` applied to every read, and `overlay()`/`overlayMany()`. `overlay()` drops delete placeholders itself, because `BackendUtility::workspaceOL()` returns them with `t3ver_state` 2 rather than dropping the row (TMS-77). Queries that select by position or content (lists, searches, counts, file references) use `overlayList()` instead: a moved record matches twice there, and only its move pointer is kept, under the live uid with the version's in `_ORIG_uid` (TMS-94). It looks up the versions of all rows in one query and calls `workspaceOL()`, a query per row, only for those that have one (TMS-91). `isLive()` treats any id `<= 0` as live: `0` is the live workspace and a negative id is core's "no workspace access" sentinel (`-99`), not a workspace to overlay into.
 - `Service/CacheService` — Thin wrapper over `CacheManager` for flushing all caches, the `pages` group, or one page by tag
 - `Service/SiteLanguageService` — Resolves a page's site and returns its configured languages (id, title, locale, flag, enabled, hreflang). Refuses a page `RecordService::isPageReadable()` does not return, with the message for a missing one
-- `Service/PageUrlResolver` — URL or path to page (`pages_resolve_url`, TMS-64) through core's `SiteMatcher` (`@internal`, hence the `phpstan.neon` ignores) and `PageRouter`, with a copy of the context carrying the current workspace. The router checks no permission, so each page goes through `RecordService::findByUid()`; an unreadable page answers like an unknown URL. A bare path is tried on the origin of every site and language base
+- `Service/PageUrlResolver` — URL or path to page (`pages_resolve_url`, TMS-64) through core's `SiteMatcher` (`@internal`, hence the `phpstan.neon` ignores) and `PageRouter`, with the current workspace set in the shared `Context` for the time of the routing (core reads that one, whatever the router gets). The router checks no permission, so each page goes through `RecordService::findByUid()`; an unreadable page answers like an unknown URL. A bare path is tried on the origin of every site and language base, with and without the site's base path
 - `Service/McpPathProvider` — Single source of truth for the endpoint paths, derived from the `mcpBasePath` setting. Everything that builds or matches an MCP/OAuth URL goes through it rather than hardcoding `/mcp`.
 - `Service/BackendLayoutService` — Resolves the effective BackendLayout for a page via BackendLayoutView, returns structured DTOs with column positions and grid structure
 - `Tool/Pages/*` — CRUD tools for pages table (use `#[McpTool]` attributes)
@@ -197,7 +197,7 @@ readonly class MyTool
 
 ## Testing
 
-1380 unit tests covering:
+1385 unit tests covering:
 - All static MCP tools + batch tools (Pages/Content/File/Schema/Search/Translation/Cache/Permission/BackendUser/BackendGroup/Log/Batch CRUD)
 - Dynamic tool registration and execution (DynamicToolRegistrar), including merged EXTCONF + discovered tables
 - OAuth classes (AuthorizationService incl. revocation, ClientRepository, PkceVerifier, OAuthTokenPair, RateLimitService)

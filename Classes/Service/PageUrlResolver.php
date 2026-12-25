@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace MarekSkopal\MsMcpServer\Service;
 
+use Closure;
 use MarekSkopal\MsMcpServer\Tool\Result\PageUrlMatchResult;
 use Mcp\Exception\ToolCallException;
 use Psr\Http\Message\ServerRequestFactoryInterface;
 use Psr\Http\Message\UriFactoryInterface;
 use Psr\Http\Message\UriInterface;
+use Psr\Log\LoggerInterface;
 use TYPO3\CMS\Core\Context\Context;
 use TYPO3\CMS\Core\Context\WorkspaceAspect;
 use TYPO3\CMS\Core\Exception\SiteNotFoundException;
@@ -17,6 +19,7 @@ use TYPO3\CMS\Core\Routing\RouteNotFoundException;
 use TYPO3\CMS\Core\Routing\SiteMatcher;
 use TYPO3\CMS\Core\Routing\SiteRouteResult;
 use TYPO3\CMS\Core\Site\Entity\Site;
+use TYPO3\CMS\Core\Site\Entity\SiteLanguage;
 use TYPO3\CMS\Core\Site\SiteFinder;
 
 /**
@@ -39,6 +42,7 @@ readonly class PageUrlResolver
         private WorkspaceContextService $workspaceContext,
         private UriFactoryInterface $uriFactory,
         private ServerRequestFactoryInterface $requestFactory,
+        private LoggerInterface $logger,
     ) {
     }
 
@@ -58,12 +62,10 @@ readonly class PageUrlResolver
             return $this->resolveAbsolute($this->parse('https:' . $url));
         }
 
-        // "example.com/about", as copied from an address bar that hides the scheme.
-        if (preg_match('#^[^/?\#]+\.[^/?\#]+#', $url) === 1) {
-            $matches = $this->resolveAbsolute($this->parse('https://' . $url));
-            if ($matches !== []) {
-                return $matches;
-            }
+        // "example.com/about", as copied from an address bar that hides the scheme. Only a configured domain
+        // counts, because "about.html" looks the same and a site without a domain accepts any.
+        if (preg_match('~^([^/?#:]+)(?::\d+)?(?=[/?#]|$)~', $url, $parts) === 1 && $this->isSiteHost($parts[1])) {
+            return $this->resolveAbsolute($this->parse('https://' . $url));
         }
 
         return $this->resolvePath('/' . ltrim($url, '/'));
@@ -92,37 +94,119 @@ readonly class PageUrlResolver
     private function resolvePath(string $path): array
     {
         $matches = [];
-        foreach ($this->getOrigins() as $origin) {
-            $match = $this->match($this->parse($origin . $path));
+        $failure = null;
+        foreach ($this->getPathPrefixes() as $prefix) {
+            try {
+                $match = $this->match($this->parse($prefix . $path));
+            } catch (ToolCallException $e) {
+                // One misconfigured site must not hide the pages of the others.
+                $failure = $e;
+
+                continue;
+            }
+
             if ($match !== null) {
                 $matches[$match->site . ':' . $match->languageId . ':' . $match->uid] = $match;
             }
         }
 
+        if ($matches === [] && $failure !== null) {
+            throw $failure;
+        }
+
         return array_values($matches);
     }
 
-    /** @return list<string> scheme and authority of every site and language base */
-    private function getOrigins(): array
+    /**
+     * What a path can follow: the domain of every site and language, and that domain with the path of
+     * the site's base, which the path of a URL from another environment may lack.
+     *
+     * @return list<string>
+     */
+    private function getPathPrefixes(): array
     {
-        $origins = [];
+        $prefixes = [];
         foreach ($this->siteFinder->getAllSites() as $site) {
-            $bases = [$site->getBase()];
-            foreach ($site->getAllLanguages() as $language) {
-                $bases[] = $language->getBase();
-            }
-
-            foreach ($bases as $base) {
-                $origins[] = $base->getHost() === ''
+            $basePath = rtrim($site->getBase()->getPath(), '/');
+            foreach ($this->getBases($site) as $base) {
+                $origin = $base->getHost() === ''
                     ? self::PLACEHOLDER_ORIGIN
                     : ($base->getScheme() ?: 'https') . '://' . $base->getAuthority();
+                $prefixes[] = $origin;
+                $prefixes[] = $origin . $basePath;
             }
         }
 
-        return array_values(array_unique($origins));
+        return array_values(array_unique($prefixes));
+    }
+
+    private function isSiteHost(string $host): bool
+    {
+        $host = $this->normalizeHost($host);
+        foreach ($this->siteFinder->getAllSites() as $site) {
+            foreach ($this->getBases($site) as $base) {
+                if ($base->getHost() !== '' && $this->normalizeHost($base->getHost()) === $host) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private function normalizeHost(string $host): string
+    {
+        return strtolower(idn_to_ascii($host) ?: $host);
+    }
+
+    /** @return list<UriInterface> */
+    private function getBases(Site $site): array
+    {
+        return [
+            $site->getBase(),
+            ...array_values(array_map(static fn (SiteLanguage $language): UriInterface => $language->getBase(), $site->getAllLanguages())),
+        ];
     }
 
     private function match(UriInterface $uri): ?PageUrlMatchResult
+    {
+        try {
+            $route = $this->inCurrentWorkspace(fn (): ?array => $this->route($uri));
+        } catch (\Throwable $e) {
+            // Core reports a broken route enhancer or mount point with exceptions of many kinds.
+            $this->logger->error('Resolving a URL failed in the TYPO3 routing', ['url' => (string) $uri, 'exception' => $e]);
+
+            throw new ToolCallException(
+                'TYPO3 could not resolve this URL because of an error in its routing. Check the site configuration.',
+                1766700005,
+                $e,
+            );
+        }
+
+        if ($route === null) {
+            return null;
+        }
+
+        [$site, $language, $page] = $route;
+        $record = $this->recordService->findByUid('pages', $page->getPageId(), ['uid', 'pid', 'title']);
+        if ($record === null) {
+            return null;
+        }
+
+        $title = $record['title'] ?? '';
+
+        return new PageUrlMatchResult(
+            uid: $page->getPageId(),
+            title: is_string($title) ? $title : '',
+            site: $site->getIdentifier(),
+            languageId: $language->getLanguageId(),
+            languageTitle: $language->getTitle(),
+            routeArguments: $page->getRouteArguments(),
+        );
+    }
+
+    /** @return array{Site, SiteLanguage, PageArguments}|null */
+    private function route(UriInterface $uri): ?array
     {
         parse_str($uri->getQuery(), $query);
         $request = $this->requestFactory->createServerRequest('GET', $uri)->withQueryParams($query);
@@ -148,7 +232,7 @@ readonly class PageUrlResolver
         }
 
         try {
-            $page = $site->getRouter($this->createContext())->matchRequest($request, $siteResult);
+            $page = $site->getRouter($this->context)->matchRequest($request, $siteResult);
         } catch (RouteNotFoundException) {
             return null;
         }
@@ -157,21 +241,7 @@ readonly class PageUrlResolver
             return null;
         }
 
-        $record = $this->recordService->findByUid('pages', $page->getPageId(), ['uid', 'pid', 'title']);
-        if ($record === null) {
-            return null;
-        }
-
-        $title = $record['title'] ?? '';
-
-        return new PageUrlMatchResult(
-            uid: $page->getPageId(),
-            title: is_string($title) ? $title : '',
-            site: $site->getIdentifier(),
-            languageId: $language->getLanguageId(),
-            languageTitle: $language->getTitle(),
-            routeArguments: $page->getRouteArguments(),
-        );
+        return [$site, $language, $page];
     }
 
     /** The router takes `?id=` as it is; the frontend refuses a page of another site only later. */
@@ -184,16 +254,27 @@ readonly class PageUrlResolver
         }
     }
 
-    /** A copy, so that the slugs of the current workspace are found without changing the request's context. */
-    private function createContext(): Context
+    /**
+     * Runs the routing with the current workspace in the shared context. A copy given to the router is not
+     * enough: core looks up the site of a page, and the values of route aspects, through the shared one.
+     *
+     * @param Closure(): T $routing
+     * @return T
+     * @template T
+     */
+    private function inCurrentWorkspace(Closure $routing): mixed
     {
-        $context = clone $this->context;
-        $context->setAspect(
+        $previous = $this->context->getAspect('workspace');
+        $this->context->setAspect(
             'workspace',
             new WorkspaceAspect($this->workspaceContext->isLive() ? 0 : $this->workspaceContext->getCurrentWorkspaceId()),
         );
 
-        return $context;
+        try {
+            return $routing();
+        } finally {
+            $this->context->setAspect('workspace', $previous);
+        }
     }
 
     private function parse(string $url): UriInterface

@@ -1144,6 +1144,12 @@ class IntegrationTestRunner {
 
             await this.callTool('pages_update', { uid: livePage, fields: JSON.stringify({ slug: '/only-in-this-workspace' }) });
             const draft = (await this.callTool('pages_resolve_url', { url: '/only-in-this-workspace' })).pages;
+            const { uid: newPage } = await this.callTool('pages_create', {
+                pid: livePage, fields: JSON.stringify({ title: 'WS Draft', slug: '/draft-of-this-workspace', doktype: 1 }),
+            });
+            const found = (await this.callTool('pages_resolve_url', { url: 'http://localhost/draft-of-this-workspace' })).pages;
+            this.check('pages_resolve_url: a page created in the workspace is found',
+                found.length === 1 && found[0].uid === newPage, `got ${JSON.stringify(found)}, created ${newPage}`);
             await this.callTool('workspace_switch', { workspaceId: 0 });
             const live = (await this.callTool('pages_resolve_url', { url: '/only-in-this-workspace' })).pages;
             this.check('pages_resolve_url: a slug changed in a workspace is found only there',
@@ -2049,7 +2055,7 @@ class IntegrationTestRunner {
         this.check('pages_resolve_url finds a mounted page', mounted.length === 1 && mounted[0].uid === 80 && mounted[0].languageId === 0,
             `got ${JSON.stringify(mounted)}`);
         for (const [name, url] of [
-            ['a path', '/editor-visible'], ['a trailing slash, query and fragment', 'http://localhost/editor-visible/?a=b#c5'],
+            ['a path', '/editor-visible'], ['a domain without scheme', 'localhost/editor-visible'], ['a trailing slash, query and fragment', 'http://localhost/editor-visible/?a=b#c5'],
             ['https', 'https://localhost/editor-visible'], ['?id=', 'http://localhost/?id=80'], ['index.php?id=', 'http://localhost/index.php?id=80'],
         ]) {
             const pages = await resolve(url);

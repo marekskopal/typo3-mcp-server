@@ -15,7 +15,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\Stub;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Log\NullLogger;
 use TYPO3\CMS\Core\Context\Context;
+use TYPO3\CMS\Core\Exception\SiteNotFoundException;
 use TYPO3\CMS\Core\Http\ServerRequestFactory;
 use TYPO3\CMS\Core\Http\Uri;
 use TYPO3\CMS\Core\Http\UriFactory;
@@ -76,9 +78,9 @@ final class PageUrlResolverTest extends TestCase
         yield 'protocol-relative' => ['//a.example/x', ['https://a.example/x']];
         yield 'path' => ['/x', ['https://a.example/x']];
         yield 'path without a slash' => ['x/y', ['https://a.example/x/y']];
-        yield 'file name is no domain' => ['about.html', [
-            'https://about.html', 'http://about.html', 'https://a.example/about.html',
-        ]];
+        yield 'domain with a port' => ['A.example:443/x', ['https://A.example/x']];
+        yield 'file name is no domain' => ['about.html', ['https://a.example/about.html']];
+        yield 'file name that is no valid domain' => ['my_page.html', ['https://a.example/my_page.html']];
         yield 'domain inside a query' => ['/x?back=b.example', ['https://a.example/x?back=b.example']];
     }
 
@@ -93,6 +95,54 @@ final class PageUrlResolverTest extends TestCase
 
         self::assertSame([7, 8], array_column($resolver->resolve('/about'), 'uid'));
         self::assertCount(3, $asked);
+    }
+
+    public function testPathIsAlsoLookedUpUnderTheBasePathOfASite(): void
+    {
+        $asked = [];
+        $resolver = $this->createResolver(['https://a.example' => $this->createSite('a', 'https://a.example/shop/', 7)], [7], $asked);
+
+        self::assertCount(1, $resolver->resolve('/about'));
+        self::assertSame(['https://a.example/about', 'https://a.example/shop/about'], $asked);
+    }
+
+    public function testARoutingErrorOfOneSiteKeepsThePagesOfTheOthers(): void
+    {
+        $asked = [];
+        $broken = $this->createSite('b', 'https://b.example/', new SiteNotFoundException('No site'));
+        $resolver = $this->createResolver(
+            ['https://b.example' => $broken, 'https://a.example' => $this->createSite('a', 'https://a.example/', 7)],
+            [7],
+            $asked,
+        );
+
+        self::assertSame(['a'], array_column($resolver->resolve('/about'), 'site'));
+
+        $this->expectException(ToolCallException::class);
+        $this->expectExceptionCode(1766700005);
+        $resolver->resolve('https://b.example/about');
+    }
+
+    public function testRoutingRunsInTheCurrentWorkspaceAndRestoresTheContext(): void
+    {
+        $context = new Context();
+        $seen = null;
+        $router = $this->createStub(PageRouter::class);
+        $router->method('matchRequest')->willReturnCallback(static function () use ($context, &$seen): never {
+            $seen = $context->getPropertyFromAspect('workspace', 'id');
+
+            throw new RouteNotFoundException('No route');
+        });
+        $workspaceContext = $this->createStub(WorkspaceContextService::class);
+        $workspaceContext->method('isLive')->willReturn(false);
+        $workspaceContext->method('getCurrentWorkspaceId')->willReturn(3);
+        $asked = [];
+        $sites = ['https://a.example' => $this->createSite('a', 'https://a.example/', $router)];
+
+        $this->createResolver($sites, [], $asked, context: $context, workspaceContext: $workspaceContext)->resolve('/x');
+
+        self::assertSame(3, $seen);
+        self::assertSame(0, $context->getPropertyFromAspect('workspace', 'id'));
     }
 
     public function testUnreadablePageAnswersLikeAnUnknownUrl(): void
@@ -139,13 +189,13 @@ final class PageUrlResolverTest extends TestCase
         yield 'malformed' => ['https://a.example:99999999/x'];
     }
 
-    private function createSite(string $identifier, string $base, ?int $pageUid): Site&Stub
+    private function createSite(string $identifier, string $base, int|\Exception|PageRouter|null $page): Site&Stub
     {
-        $router = $this->createStub(PageRouter::class);
-        if ($pageUid === null) {
-            $router->method('matchRequest')->willThrowException(new RouteNotFoundException('No route'));
-        } else {
-            $router->method('matchRequest')->willReturn(new PageArguments($pageUid, '0', ['news' => '3']));
+        $router = $page instanceof PageRouter ? $page : $this->createStub(PageRouter::class);
+        if ($page === null || $page instanceof \Exception) {
+            $router->method('matchRequest')->willThrowException($page ?? new RouteNotFoundException('No route'));
+        } elseif (is_int($page)) {
+            $router->method('matchRequest')->willReturn(new PageArguments($page, '0', ['news' => '3']));
         }
         $language = new SiteLanguage(0, 'en_US', new Uri($base), ['title' => 'English']);
 
@@ -164,14 +214,21 @@ final class PageUrlResolverTest extends TestCase
      * @param list<int> $readable
      * @param list<string> $asked filled with the URLs the site matcher gets
      */
-    private function createResolver(array $sites, array $readable, array &$asked, ?string $siteOfPage = null): PageUrlResolver
+    private function createResolver(
+        array $sites,
+        array $readable,
+        array &$asked,
+        ?string $siteOfPage = null,
+        ?Context $context = null,
+        ?WorkspaceContextService $workspaceContext = null,
+    ): PageUrlResolver
     {
         $siteMatcher = $this->createStub(SiteMatcher::class);
         $siteMatcher->method('matchRequest')->willReturnCallback(
             static function (ServerRequestInterface $request) use ($sites, &$asked): SiteRouteResult {
                 $uri = $request->getUri();
                 $asked[] = (string) $uri;
-                $site = $sites[$uri->getScheme() . '://' . $uri->getAuthority()] ?? null;
+                $site = $sites[strtolower($uri->getScheme() . '://' . $uri->getAuthority())] ?? null;
 
                 return $site === null
                     ? new SiteRouteResult($uri, new NullSite())
@@ -193,11 +250,12 @@ final class PageUrlResolverTest extends TestCase
         return new PageUrlResolver(
             $siteMatcher,
             $siteFinder,
-            new Context(),
+            $context ?? new Context(),
             $recordService,
-            new WorkspaceContextService(),
+            $workspaceContext ?? new WorkspaceContextService(),
             new UriFactory(),
             new ServerRequestFactory(),
+            new NullLogger(),
         );
     }
 }
